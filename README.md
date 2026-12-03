@@ -6,8 +6,8 @@ where they found them.
 
 The notes are a folder of Markdown files kept in Git, called the "vault" as in
 [Obsidian](https://obsidian.md/). Knowledge Server works with local agents such
-as Claude Code and Codex CLI, and with web clients such as ChatGPT and
-Claude.ai. Agents can read the notes, and web clients can also propose new
+as Claude Code and Codex CLI, and with the web clients ChatGPT, Claude.ai,
+and Gemini. Agents can read the notes, and web clients can also propose new
 notes and edits (local agents can already edit files with their own tools). A
 proposal takes effect only after the vault owner reviews and merges it.
 
@@ -46,12 +46,13 @@ details, troubleshooting, and how the tools behave.
 
 ### Web clients
 
-ChatGPT and Claude.ai reach the server over HTTPS, so it runs as a service.
+ChatGPT, Claude.ai, and Gemini reach the server over HTTPS, so it runs as a
+service.
 The [guide for web clients](docs/use-with-web-clients.md) sets it up on a
-small Linux VM behind Cloudflare Tunnel and Cloudflare Access, connects both
+small Linux VM behind Cloudflare Tunnel and Cloudflare Access, connects the
 clients, and enables write proposals and their review. Cloudflare and the
-client's provider, OpenAI or Anthropic, handle the note excerpts that the
-client receives.
+client's provider (OpenAI, Anthropic, or Google) handle the note excerpts
+that the client receives.
 
 ## Documentation
 
@@ -60,9 +61,9 @@ client receives.
 - [Use with local MCP hosts](docs/use-with-local-hosts.md): connecting Claude
   Code or Codex CLI so that they can search and read the notes. It also
   describes how the tools behave for every client.
-- [Use with web clients](docs/use-with-web-clients.md): connecting ChatGPT and
-  Claude.ai through a server running in a VM, so that they can search, read,
-  and propose changes to the notes.
+- [Use with web clients](docs/use-with-web-clients.md): connecting ChatGPT,
+  Claude.ai, and Gemini through a server running in a VM, so that they can
+  search, read, and propose changes to the notes.
 
 ### Design
 

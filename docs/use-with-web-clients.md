@@ -1,9 +1,9 @@
 # Use with web clients
 
-This guide sets up and operates the remote route through which web clients,
-ChatGPT and Claude.ai, use knowledge-server: the services in the VM, the
-connectors, write proposals and their review, and the daily tasks that keep
-it running. The [design decisions](design-decisions.md#why-this-remote-route)
+This guide covers the VM services that connect ChatGPT, Claude.ai, and Gemini
+to knowledge-server, how to set up each client, how to review write proposals,
+and how to operate the services.
+The [design decisions](design-decisions.md#why-this-remote-route)
 explain the route, and the [HTTP contract](http-contract.md) specifies the
 server's checks. The [guide for local MCP hosts](use-with-local-hosts.md)
 covers stdio; its section on [how the tools
@@ -11,7 +11,7 @@ behave](use-with-local-hosts.md#how-the-tools-behave) applies to web clients
 too.
 
 ```text
-ChatGPT or Claude.ai (via custom connector)
+ChatGPT, Claude.ai, or Gemini (via custom connector or app)
     -> Cloudflare Access (vault owner sign-in with Managed OAuth)
     -> Cloudflare Tunnel
     -> cloudflared service in the Ubuntu VM
@@ -46,7 +46,7 @@ distribution, also adjust the package installation, the Python path, and, if
 | Access token for write proposals (HTTPS only, private) | `/etc/knowledge-server/vault-remote-credentials`, owned by the service account |
 | Synchronization | A line in the service account's crontab |
 | Logs | `journalctl -u knowledge-server`, `journalctl -u cloudflared` |
-| Cloudflare and client settings | The Cloudflare dashboard, and the connector settings in ChatGPT and Claude.ai |
+| Cloudflare and client settings | The Cloudflare dashboard, connector settings in ChatGPT and Claude.ai, and Connected Apps in Gemini |
 
 Daily tasks, updates, the emergency stop, and troubleshooting are in
 [Operate the services](#operate-the-services).
@@ -58,12 +58,12 @@ boundary](design-decisions.md#trust-boundary-and-data-handling), reviews the
 client account's training, retention, and admin access, and authorizes the
 exposed scope: the whole vault checkout or one subtree of it. All visible
 `.md` notes in that scope become readable through the connector, including
-notes that later pulls add, and Cloudflare and the client's provider, OpenAI
-or Anthropic, handle the excerpts that the client receives. For a ChatGPT
-Business workspace, OpenAI's pages conflict on whether workspace admins can
-read members' conversations; treat chats that contain note excerpts as
-possibly visible to them. Repeat the review after a change of client account
-or plan.
+notes that later pulls add, and Cloudflare and the client's provider (OpenAI,
+Anthropic, or Google) handle the excerpts that the client receives. For a
+ChatGPT Business workspace, OpenAI's pages conflict on whether workspace
+admins can read members' conversations; treat chats that contain note excerpts
+as possibly visible to them. Repeat the review after a change of client
+account or plan.
 
 The VM needs outbound access to Cloudflare for cloudflared, and to
 `https://<team>.cloudflareaccess.com` for the server's [signing-key
@@ -80,10 +80,22 @@ tunnel. Use a domain whose DNS Cloudflare manages, in the account that holds
 the Zero Trust organization. In the Managed OAuth
 settings:
 
-- For ChatGPT, add `https://chatgpt.com/connector/oauth/*` to the redirect
-  allowlist. For Claude.ai, add `https://claude.ai/api/mcp/auth_callback`.
-  Without the right redirect allowlist, the client cannot complete the OAuth
-  flow.
+- Add the redirect entries for the clients you use. Keep wildcards scoped
+  to the listed paths and avoid allowlisting a whole site.
+  - **ChatGPT** uses `https://chatgpt.com/connector/oauth/*`.
+  - **Claude.ai** uses `https://claude.ai/api/mcp/auth_callback`.
+  - **Gemini** needs more than the single URI from **Copy redirect URI** in
+    its custom-app dialog. Add all six patterns listed in [Google's OAuth 2.1
+    guide](https://developers.google.com/connected-apps/mcp/oauth).
+
+    ```text
+    https://oauth-redirect.googleusercontent.com/r/*
+    https://oauth-redirect.googleusercontent.com/a/*
+    https://oauth-redirect-sandbox.googleusercontent.com/r/*
+    https://oauth-redirect-sandbox.googleusercontent.com/a/*
+    https://oauth-redirect-test.googleusercontent.com/r/*
+    https://oauth-redirect-test.googleusercontent.com/a/*
+    ```
 - Keep **Allow localhost clients** and **Allow loopback clients** disabled.
   They govern OAuth callbacks, not the server's loopback listener.
 - Keep the default access token lifetime of 15 minutes.
@@ -487,6 +499,16 @@ Claude.ai chooses when to call the tools from their names and descriptions.
 To make it search the notes, mention them in the question or in your
 Claude.ai instructions.
 
+### Connect a Gemini custom app
+
+1. In the Gemini web app, open Settings -> Connected Apps and add a custom app.
+2. Enter the MCP server URL, for example `https://mcp.example.com/mcp`.
+   Gemini uses dynamic client registration and requires no client secret.
+3. Connect the app and sign in as the vault owner when Cloudflare asks.
+4. Ask Gemini a question that a known note answers and ask for a citation.
+   Expect the answer to cite the note and its lines, and the server log
+   to show requests with `status=200`.
+
 ## Operate the services
 
 | Action | Command |
@@ -670,6 +692,7 @@ No OAuth token is stored in the VM.
 | 401 with only `event category=assertion-rejected` | `team_domain`, `audience`, or `owner_subject` does not match the Access application, or another identity sent the request. |
 | 421 | **HTTP Host Header** in the tunnel route is not `public_host`. |
 | 403 | The request sent an `Origin` header that `allowed_origins` does not list. |
+| Every client suddenly gets 503 | Long-lived GET streams can fill the shared [request gate](http-contract.md#listener-and-request-gate), which immediately refuses further authorized requests. On the server, check established connections with `ss -tn state established '( sport = :8000 )'` and recent rejections with `journalctl -u knowledge-server --since "1 hour ago" \| grep status=503`. Run `sudo systemctl restart knowledge-server` to close the streams and free the slots. |
 | Cloudflare cannot reach the origin | The server is stopped, or the route uses `localhost`, which can resolve to IPv6 `::1`; use `127.0.0.1`. |
 | A client cannot connect, or Cloudflare blocks requests | Check the redirect allowlist in [Prepare Cloudflare](#prepare-cloudflare), and Cloudflare's challenge and security events, as the [edge configuration](design-decisions.md#edge-configuration) describes. |
 | `event category=tool-failed` | Repeat the call over stdio with the same root; the stdio log names the exception type and location. |

@@ -26,7 +26,7 @@ from knowledge_server.core.paths import PathPolicy
 
 MAX_BODY_BYTES = 1024 * 1024
 BODY_TIMEOUT = 10.0
-MAX_REQUESTS = 8
+MAX_REQUESTS = 32
 
 _logger = logging.getLogger("knowledge_server.http")
 _METHODS = {

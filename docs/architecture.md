@@ -278,7 +278,8 @@ third, the core limits what the request can read:
 +------------------------------------------------+
 | ZONE 1: EXTERNAL, UNTRUSTED                    |
 |                                                |
-| ChatGPT -> internet -> Cloudflare edge         |
+| ChatGPT, Claude.ai, or Gemini                  |
+|   -> internet -> Cloudflare edge               |
 +-----------------------+------------------------+
                         |
                         |  Authentication 1: Cloudflare Access (OAuth)
@@ -315,9 +316,9 @@ third, the core limits what the request can read:
 Passing one check does not skip the next:
 
 1. **Authentication 1: Cloudflare Access.** At the edge, Access
-   authenticates the client, such as ChatGPT, with OAuth and lets a request
-   through only if the owner-only policy allows it. It then adds the Access
-   assertion to the request.
+   authenticates the web client with OAuth and lets a request through only
+   if the owner-only policy allows it. It then adds the Access assertion
+   to the request.
 2. **Authentication 2: `HTTPApplication`.** Cloudflare Tunnel and
    cloudflared only carry the request to the VM; they do not authenticate the
    client. Any other program in the same network namespace, such as one on

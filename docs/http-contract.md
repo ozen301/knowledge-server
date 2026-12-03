@@ -135,7 +135,7 @@ Nothing reaches the SDK until all checks pass.
    `allowed_origins`. An empty value is rejected. Otherwise: 403.
 3. Exactly one `Cf-Access-Jwt-Assertion` header that passes [assertion
    validation](#assertion-validation). Otherwise: 401.
-4. Fewer than 8 authorized requests already in progress. Otherwise: 503,
+4. Fewer than 32 authorized requests already in progress. Otherwise: 503,
    at once and without queuing.
 5. A request body of at most 1 MiB, received completely within 10 seconds.
    The gate counts the bytes as they arrive and stops reading at the limit;
@@ -151,7 +151,7 @@ closed. Rejection and error bodies are fixed text. After authorization,
 unknown paths, including OAuth discovery paths, return 404; discovery stays
 at the edge.
 
-Only authorized requests take one of the 8 places and have their body read,
+Only authorized requests take one of the 32 places and have their body read,
 so unauthenticated requests cannot take capacity from the vault owner. The
 SDK receives the complete body and never buffers more than the limit. The
 bounds cannot stop a filesystem call that a worker thread has already
@@ -162,8 +162,11 @@ Reasons for the values: a read request is a few KiB, a write request at the
 [write-text limit](tool-contract.md#initial-limits) fits unless the client
 escapes most of its characters, and 1 MiB leaves room for client metadata. A
 body crosses loopback in milliseconds, so 10 seconds still frees a stalled
-request's place. 8 places exceed what one vault owner uses and keep slow
-searches within a small VM's capacity.
+request's place. The previous bound of 8 assumed short POST requests, so a
+client holding several long-lived GET streams could leave no room for tool
+calls. Raising the limit to 32 leaves room for tool calls while three clients
+each hold a few streams. Request body memory remains bounded at 1 MiB per
+request, and the gate refuses excess requests immediately without queuing.
 
 Every HTTP response that the ASGI application produces, including
 rejections, errors, and 404s, carries `Cache-Control: no-store`, which
