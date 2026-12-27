@@ -364,13 +364,17 @@ async def _kill_and_reap(process: asyncio.subprocess.Process) -> None:
     A cancellation that arrives during the wait is deferred until the process
     has been reaped and is then raised. The wait is short because SIGKILL
     cannot be caught or ignored; only the kernel can delay the exit.
+
+    `communicate()` discards the output left in the pipes. Before Python
+    3.14.7, `wait()` alone can hang on unread output, because it also waits
+    for the pipes to close.
     """
     if process.returncode is None:
         try:
             process.kill()
         except ProcessLookupError:
             pass
-    wait = asyncio.ensure_future(process.wait())
+    wait = asyncio.ensure_future(process.communicate())
     cancelled = False
     while not wait.done():
         try:
