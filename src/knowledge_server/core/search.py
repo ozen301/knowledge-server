@@ -469,12 +469,13 @@ class _RecordParser:
                 raise KnowledgeError(DomainErrorCode.SEARCH_FAILED)
             if len(self.matches) < self._max_matches:
                 self.matches.append(data)
-        elif kind == "end":
+        elif kind == "end" and (
+            not isinstance(data, dict) or data.get("binary_offset") is not None
+        ):
             # ripgrep's binary handling treats NUL as a line break, which
             # would change line numbers. The loader rejects NUL bytes, so a
             # reported binary offset means the output cannot be trusted.
-            if not isinstance(data, dict) or data.get("binary_offset") is not None:
-                raise KnowledgeError(DomainErrorCode.SEARCH_FAILED)
+            raise KnowledgeError(DomainErrorCode.SEARCH_FAILED)
 
 
 def _to_match(record: dict[str, Any], corpus: _Corpus, limits: Limits) -> SearchMatch:
