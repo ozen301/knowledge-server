@@ -120,11 +120,12 @@ for features and behavior changes, including bug fixes.
   `src/knowledge_server/adapter/synthetic-vault.json` in the same change.
   The [synthetic guard](docs/http-contract.md#synthetic-guard) checks the
   files against this manifest, and its tests are in `tests/test_http.py`.
-- After code or configuration changes, run `scripts/check` from the repository
-  root and inspect the summary for failed or skipped checks. See
-  [Development](README.md#development) for prerequisites and individual checks.
-  Repeat checks only after changes or when investigating a failure.
-- CI runs `scripts/check --ci` automatically on pushes to `main`. For another
+- After code or configuration changes, run `make check` from the repository
+  root. It stops at the first failure, so fix the problem and run it again
+  until every check passes. See [Development](README.md#development) for
+  prerequisites and individual checks. Repeat checks only after changes or
+  when investigating a failure.
+- CI runs `make check` automatically on pushes to `main`. For another
   pushed branch, start the workflow on request from the Actions tab or with
   `gh workflow run check.yml --ref <branch>`. Validate unpushed work locally.
 - Report what remains unverified. For retrieval changes, run evaluations

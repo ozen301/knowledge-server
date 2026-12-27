@@ -97,19 +97,22 @@ that the client receives.
 
 ## Development
 
-Development needs Python 3.14 or later, uv, and ripgrep; the search tests
-run `rg` and fail without it. The tests use the invented notes in
+Development needs Python 3.14 or later, uv, `make`, and ripgrep; the search
+tests run `rg` and fail without it. The tests use the invented notes in
 `tests/fixtures/vault/` and need no real vault, accounts, or network access.
 
 Run all checks from the repository root:
 
 ```sh
-scripts/check
+make check
 ```
 
-The script installs the locked dependencies, runs the formatting, lint, type,
-and test checks, checks for whitespace errors, and prints a summary. To run a
-single check, use its command:
+This installs the locked dependencies, runs the formatting, lint, type, and
+test checks, and checks tracked files for whitespace errors. It stops at the
+first failure. To apply Ruff's automatic lint fixes and formatting, run
+`make fix`.
+
+To run a single check, use its command:
 
 ```sh
 uv run ruff format --check .
@@ -118,9 +121,8 @@ uv run pyright
 uv run pytest
 ```
 
-GitHub Actions runs `scripts/check --ci` on every push to `main`, and on
-other branches only on request, so run the script locally before merging into
-`main`.
+GitHub Actions runs `make check` on every push to `main`, and on other
+branches only on request, so run it locally before merging into `main`.
 
 ## Status
 
