@@ -81,8 +81,12 @@ that the client receives.
 
 ### Project maintenance
 
-- [Repository guide](AGENTS.md): the development workflow and writing
-  conventions that coding agents follow.
+- [Repository guide](AGENTS.md): task-specific reading, development workflow,
+  and rules for coding agents.
+- [Engineering principles](docs/development/engineering-principles.md):
+  how to design and review changes to the server.
+- [Writing guidance](docs/development/writing.md): how to write and review
+  documentation, docstrings, and comments.
 - [Glossary](GLOSSARY.md): the project's terms, such as "knowledge vault",
   "local vault checkout", and "vault owner" .
 - [Roadmap](docs/roadmap.md): possible next steps, and how to plan and finish

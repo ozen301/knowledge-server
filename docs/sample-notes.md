@@ -89,11 +89,13 @@ The hosts receive each question with a request for a citation:
 
 ## Check a retrieval change
 
-Use the questions to check a change that affects retrieval: run the affected
-questions through one or more hosts, compare the results with the [known
-weaknesses](#known-weaknesses), and update that section when the change is
-adopted. Each question runs once per host, and models vary between runs, so a
-single result is an example, not a rate.
+Coding agents run this evaluation only at the user's request. See the
+[validation rules](../AGENTS.md#validation).
+
+Run each affected question once per host. Compare the results with the
+[known weaknesses](#known-weaknesses) and update that section when the
+change is adopted. Model responses can vary between runs, so a single run
+cannot establish a success rate.
 
 A failure is caused by one of: **query choice** (the agent did not search for
 words in the note), **matching** (the note contains the text but search

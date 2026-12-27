@@ -45,14 +45,3 @@ Preserve `knowledge_read` for line-oriented Markdown. If document conversion
 introduces page or section citations, add an appropriate document identifier
 and reader instead of forcing those formats into today's line model. Likewise,
 add explicit ranked or hybrid search modes rather than changing literal mode.
-
-## Other follow-ups
-
-- **Orchestration efficiency.** After the next two or three substantial
-  orchestrated tasks, or when the same friction recurs, review the runs for
-  avoidable cost: retries, duplicate inspection or validation, weak handoffs,
-  and blocked commands. Change the [orchestration
-  skill](../.agents/skills/orchestrated-implementation/SKILL.md) only when
-  the evidence supports a concrete improvement, following its rule for
-  changes, and record sanitized conclusions only. The review delays a task
-  only when it finds a correctness, security, or privacy risk.

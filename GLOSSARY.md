@@ -1,7 +1,7 @@
 # Knowledge Server
 
-This glossary defines the project-specific terms for the note collection, its
-synchronized copies, and the roles of the people and agents who work on it.
+This glossary defines the project's terms for the note collection, its
+synchronized copies, write proposals, and the vault owner's role.
 
 ## Language
 
@@ -37,9 +37,3 @@ _Avoid_: Draft
 The person who owns the knowledge vault, directs this project, and makes the
 decisions that the documents leave open.
 _Avoid_: User, when the role is meant; owner, without "vault"
-
-**Coordinating agent**:
-The agent responsible for completing a development task and validating the
-result. It may delegate bounded work to other agents and is responsible to the
-vault owner.
-_Avoid_: Owner

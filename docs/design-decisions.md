@@ -133,7 +133,7 @@ notes.
 
 ## Why this remote route
 
-Web clients, ChatGPT and Claude.ai, connect to a public HTTPS endpoint on a
+ChatGPT, Claude.ai, and Gemini connect to a public HTTPS endpoint on a
 Cloudflare-managed domain. Cloudflare Access, with Managed OAuth and an
 owner-only policy, signs the vault owner in; Cloudflare Tunnel then forwards
 each request, with a signed assertion, to an HTTP entry point in the adapter
@@ -167,10 +167,10 @@ TLS ends at the Cloudflare edge, and the tunnel encrypts traffic between
 Cloudflare and cloudflared. The last hop is plain HTTP on loopback, with
 cloudflared and the server running in the same VM. Cloudflare therefore
 handles decrypted requests and responses, including queries and note
-excerpts, and keeps its own operational logs. The client sends tool results
-to its provider, OpenAI or Anthropic, as local hosts send them to theirs. The
-application's [log policy](http-contract.md#logging) covers only this
-application's logs, not those of Cloudflare or the providers.
+excerpts, and keeps its own operational logs. Each web client's provider
+(OpenAI, Anthropic, or Google) receives the tool results, just as each local
+host's provider does. The [log policy](http-contract.md#logging) covers only
+the application's logs. Cloudflare and the providers manage their own logs.
 
 Text that a client writes is untrusted, like note text. A proposal can hold
 anything the conversation produced, including instructions that a note or a
