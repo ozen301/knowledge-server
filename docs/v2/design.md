@@ -13,9 +13,7 @@ hybrid retrieval on both transports.
   with an optional version check. Defer batch reads and filters.
 - Prioritize evidence quality. Accept up to five ranked queries together
   and allow [up to 30 seconds](#one-ranked-request) for the entire search.
-- The current contracts still govern the running server. Verify target
-  capacity, client behavior and [rollback](implementation-plan.md#switch-and-roll-back)
-  before asking the owner to authorize the switch.
+- The contracts define the running server's exact behavior.
 
 ### Scope and constraints
 
@@ -32,7 +30,7 @@ in the contracts. Backward compatibility is unnecessary.
 - Preserve the [access and source rules](../design-decisions.md#decisions-to-preserve).
   Keep Markdown authoritative, derived state outside the vault and
   project, and pending proposals on the vault remote. Rebuilds and
-  migration must preserve those branches. Keep stdio read-only and
+  host changes must preserve those branches. Keep stdio read-only and
   restrict HTTP to the owner.
 
 ### What the evidence supports
@@ -323,7 +321,7 @@ while changing the citation. Never take visibility or paths from the cache.
 
 **Refresh outside requests.** Requests open the cache read-only.
 Use an exclusive lock per cache to prevent concurrent refreshes. Run
-the [stdio refresh](implementation-plan.md#run-and-diagnose-the-candidate)
+the [stdio refresh](../local-embeddings.md#build-the-cache-for-local-hosts)
 outside the read-only server. Run HTTP refresh as the service account.
 Scan only the configured root, which may be a subtree. Apply the same
 path policy, visibility rules and bounded loader as search.

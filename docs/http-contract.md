@@ -94,7 +94,8 @@ storage. Recreating the container loses the temporary proposal repository.
 It must start without the remote and retrieve pushed proposals when the
 remote returns. The tunnel connector, `cloudflared`, runs outside this
 Compose project and can serve other services on the host. Keep its token
-outside every application mount. Add no route to the server until handoff.
+outside every application mount. Add no route to the server until it passes
+its local checks.
 
 The host runs one sync job 15 seconds after boot and 30 seconds after
 each completion, with one-second timer accuracy and a two-minute start

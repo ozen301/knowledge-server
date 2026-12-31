@@ -301,11 +301,10 @@ With 311M, two runs gave medians of 336–371 ms for 128 tokens and
 inference. The full model window is impractical as a request budget.
 
 These are estimates for the tested exports. A separate five-query profile
-reproduced the Gemma gap on short inputs. Before deployment, measure idle
-and busy periods on the shared host. Compare Forgejo request latency,
-PostgreSQL query latency and memory pressure before and during searches
-and refreshes. No service contention or safe concurrency limit was
-measured here.
+reproduced the Gemma gap on short inputs. No service contention or safe
+concurrency limit was measured here. The
+[staging trial](#staging-on-the-target-host) measured the load beside other
+services on the target host.
 
 ### Which passages moved
 
@@ -518,8 +517,8 @@ benefit for fixed queries. With the hosts choosing their own queries,
 this trial showed no gain in answer accuracy. One run per case cannot
 establish a reliable reduction in calls.
 
-Hermes and a smaller local model were unavailable. Check ChatGPT, Claude.ai
-and Gemini at [handoff](implementation-plan.md#switch-and-roll-back).
+Hermes and a smaller local model were unavailable. The comparison did not
+cover ChatGPT, Claude.ai or Gemini.
 
 ## Proposal review
 
@@ -596,10 +595,9 @@ file revealed the contradiction. Resolve it with the owner before merging.
 
 ## Shared CPU trial
 
-The [migration plan](implementation-plan.md#operations-and-migration)
-uses one Granite 311M session with two CPU threads. The four-vCPU proxy
-ran seven synchronized rounds per case in each of two fresh processes.
-Times below show the range of per-run medians and the slowest observed
+The server uses one Granite 311M session with two CPU threads. The
+four-vCPU proxy ran seven synchronized rounds per case in each of two fresh
+processes. Times below show the range of per-run medians and the slowest observed
 request. They exclude MCP, network and response formatting.
 
 | Concurrent requests | Median per request (ms) | Slowest (ms) |
@@ -756,6 +754,5 @@ empty storage and no network, v2 started and served local reads. Proposal
 calls returned `GIT_FAILED` and worked after reconnection.
 
 A squash merge with a metadata edit reached `main` as one commit with a
-custom message. Branch cleanup refused to delete a later revision. The real
-tunnel and client configuration remain to be checked at
-[handoff](implementation-plan.md#switch-and-roll-back).
+custom message. Branch cleanup refused to delete a later revision. The
+rehearsal did not use the real tunnel or web clients.

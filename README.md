@@ -139,7 +139,3 @@ by keywords with SQLite FTS5 and BM25. After you
 meaning with a local embedding model. Use `knowledge_search_literal` to
 find exact text. Both tools return line numbers you can check with
 `knowledge_read`.
-
-See the [roadmap](docs/roadmap.md#active-tasks) for the current task and
-the [implementation plan](docs/v2/implementation-plan.md) for the release
-and migration sequence.

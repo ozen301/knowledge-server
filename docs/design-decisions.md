@@ -244,8 +244,7 @@ other host loopback services. Use only a trusted shared host.
   repository instead of borrowing the checkout's objects through a Git
   object alternate, because garbage collection in the checkout could delete
   borrowed objects that the server still needs. Compose uses a bounded tmpfs for
-  this copy to avoid permanent duplicate history. Check its size and the cold
-  import time with the real vault before the switch. The repository holds
+  this copy to avoid permanent duplicate history. The repository holds
   nothing that exists only there once a push succeeds, so it can be deleted
   while the server is stopped, and the next start rebuilds it. The vault owner
   merges or deletes proposal branches in any clone, and the next pull brings

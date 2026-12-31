@@ -2,8 +2,7 @@
 
 Install the [HTTP service](#first-installation) on Linux. Use the
 [web client guide](../use-with-web-clients.md) for Cloudflare Access,
-client setup and proposal review. During [migration](implementation-plan.md#switch-and-roll-back),
-keep the two hosts' checkouts and state independent.
+client setup and proposal review.
 
 ## Routine operations
 
@@ -121,8 +120,14 @@ run `docker compose up -d server` and verify the local gate and sync.
 Use a Linux x86-64 host with AVX2 for hybrid search, systemd, Git,
 Docker Engine with Compose and journald. Use a trusted host because
 host networking gives the process access to other loopback services.
-Add no public route to the candidate until
-[handoff](implementation-plan.md#switch-and-roll-back).
+Add the public route last, after the server passes its local checks.
+
+Allow about 1.5 GiB of memory for the server. It peaked at 904 MiB in the
+[staging trial](evaluation.md#staging-on-the-target-host), and its temporary
+Git repository uses more as the vault's history grows. Budget disk space for
+the source clone and vault checkout, the model files, the current and
+previous images, the Docker build cache and two generations of the vector
+cache.
 
 ### Prepare the host
 
@@ -222,16 +227,21 @@ owner [reviews them in a local clone](../use-with-web-clients.md#review-proposal
 The named cache volume survives container replacement. A cold cache can
 give keyword-only results until background refresh finishes.
 
+If startup fails with `vault-remote`, check whether the vault's history still
+fits in the 128 MiB temporary filesystem. If the host has memory to spare,
+raise the `/tmp` size in the Compose file and recreate the server. The
+[HTTP contract](../http-contract.md#compose-deployment) keeps this repository
+in temporary storage.
+
 ### Replace the staging checkout
 
-Finish any trials with invented notes before bringing real notes onto the
-candidate. Add no public route yet. Leave the working host untouched.
+If you tested the installation with an invented checkout, replace it before
+bringing real notes onto the host. Add no public route yet.
 
 1. Stop all manual refreshes. Run `sudo systemctl disable --now knowledge-vault-sync.timer`
    and wait for the sync service to finish. Run `docker compose stop server`.
-   Verify the
-   Compose project owns only its disposable staging cache before running
-   `docker compose down -v`.
+   Verify the Compose project owns only its disposable staging cache before
+   running `docker compose down -v`.
 2. Confirm the checkout contains only invented data. Move it to an unused
    private path outside all mounts. Recreate the empty checkout directory
    with the owner and mode from [host preparation](#prepare-the-host).
@@ -242,8 +252,8 @@ candidate. Add no public route yet. Leave the working host untouched.
    timestamp, branch and revision before enabling the timer again.
 4. [Set the authorized root](#enable-the-authorized-root), replace or remove
    the staging remote and verify the cache paths before starting the server.
-   Check the gate, sync and proposal visibility as the migration plan permits.
-   Keep production traffic on the working host until handoff.
+   [Check the service](#check-the-service), including sync, before adding
+   the public route.
 
 ### Connect the tunnel
 
@@ -254,13 +264,11 @@ server on `127.0.0.1`. Keep its token outside all application mounts. Do not
 restart or reconfigure a shared connector for this change, because the
 dashboard sends it the new route.
 
-At [handoff](implementation-plan.md#switch-and-roll-back) only,
+After the local checks pass,
 [add the route](../use-with-web-clients.md#configure-the-tunnel-route) in the
-Cloudflare dashboard. To move a hostname from another tunnel, first record the
-old route's settings and remove it. Cloudflare rejects a tunnel hostname whose
-[DNS record already exists](https://developers.cloudflare.com/cloudflare-one/troubleshooting/tunnel/).
-To roll back, remove the new route and restore the recorded one. Keep the old
-tunnel until the observation period ends.
+Cloudflare dashboard. Cloudflare rejects a tunnel hostname whose
+[DNS record already exists](https://developers.cloudflare.com/cloudflare-one/troubleshooting/tunnel/),
+so record and remove any earlier route for the hostname first.
 
 ### Repair the cache
 

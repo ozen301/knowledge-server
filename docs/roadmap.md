@@ -1,9 +1,8 @@
 # Roadmap
 
-Follow the [accepted v2 design](v2/design.md) and
-[implementation plan](v2/implementation-plan.md) one
-[task](#active-tasks) at a time. The [design decisions](design-decisions.md)
-and current contracts still apply.
+Work on one [task](#active-tasks) at a time. Follow the
+[accepted v2 design](v2/design.md), the
+[design decisions](design-decisions.md) and the current contracts.
 
 ## How to add work
 
@@ -24,13 +23,7 @@ Revise the design decisions when evidence changes a decision.
 
 ## Active tasks
 
-### B10. Switch and verify the handoff
-
-Start only after the owner decides to deploy.
-[Prepare the real checkout](v2/implementation-plan.md#prepare-the-real-checkout)
-on the services NAS, then [move the public route](v2/implementation-plan.md#switch-and-roll-back)
-and verify each web client. Retire the old installation after the
-observation period and owner sign-off.
+There are no active tasks.
 
 ## Candidates
 

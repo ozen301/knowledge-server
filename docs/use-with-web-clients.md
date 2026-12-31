@@ -125,8 +125,7 @@ disposable repository during staging.
 ### Configure the tunnel route
 
 Add the route to the tunnel whose [connector runs on the server's
-host](v2/maintenance.md#connect-the-tunnel). When moving from another host,
-wait until handoff.
+host](v2/maintenance.md#connect-the-tunnel).
 
 1. In the tunnel's published route for the MCP hostname, set the service to
    `http://127.0.0.1:8000`. Under **Additional application settings -> HTTP

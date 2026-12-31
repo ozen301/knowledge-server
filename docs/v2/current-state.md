@@ -108,11 +108,9 @@ would give `TEXT_NOT_FOUND` even with the right hash.
 The [retrieval cases](../../tests/test_retrieval_evaluation.py) check
 reference matches and lines. They cannot establish what an agent will cite.
 
-## Deployment risks
+## Synchronization and credential risks
 
 The [Compose deployment](maintenance.md#connect-the-checkout) waits 30 seconds
 after each sync. A failed pull can leave reads and proposal bases
 stale while the service still answers. The [remote credentials](../design-decisions.md#decisions-to-preserve)
-can write beyond proposal branches. The [migration checks](implementation-plan.md#prepare-the-real-checkout)
-still need to verify the deployed configuration and capacity with the real
-vault.
+can write beyond proposal branches.
