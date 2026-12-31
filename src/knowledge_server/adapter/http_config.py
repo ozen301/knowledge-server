@@ -1,5 +1,6 @@
 """Validated HTTP settings and the explicit HTTP launch configuration."""
 
+import os
 import re
 import tomllib
 import unicodedata
@@ -194,6 +195,8 @@ class LaunchConfig:
             local vault checkout or one subtree of it. The launcher applies
             the mode's startup check to `root`.
         root: Resolved absolute path to the directory that the tools expose.
+        model_dir: Optional local Granite directory.
+        cache_dir: Optional private cache directory for this root.
         http: The validated transport and authorization settings.
         vault_remote: SSH or HTTPS URL or absolute path of the vault remote;
             enables proposal tools and is valid only in vault mode.
@@ -203,6 +206,8 @@ class LaunchConfig:
     root: Path
     http: HTTPConfig
     vault_remote: str | None = None
+    model_dir: Path | None = None
+    cache_dir: Path | None = None
 
 
 def load_launch_config(path: Path) -> LaunchConfig:
@@ -239,7 +244,16 @@ def load_launch_config(path: Path) -> LaunchConfig:
         root_value = values.pop("root")
         if not isinstance(root_value, str):
             raise TypeError
-        root = load_config({"KNOWLEDGE_ROOT": root_value}).root
+        settings = {"KNOWLEDGE_ROOT": root_value}
+        for key in ("model_dir", "cache_dir"):
+            if key in values:
+                value = values.pop(key)
+                if not isinstance(value, str):
+                    raise TypeError
+                settings[f"KNOWLEDGE_{key.upper()}"] = value
+        if state := os.environ.get("STATE_DIRECTORY"):
+            settings["STATE_DIRECTORY"] = state
+        config = load_config(settings)
         origins = values.pop("allowed_origins", [])
         if not isinstance(origins, list):
             raise TypeError
@@ -249,6 +263,8 @@ def load_launch_config(path: Path) -> LaunchConfig:
         ):
             raise ValueError
         http = HTTPConfig(**values, allowed_origins=tuple(origins))
-        return LaunchConfig(mode, root, http, vault_remote)
+        return LaunchConfig(
+            mode, config.root, http, vault_remote, config.model_dir, config.cache_dir
+        )
     except OSError, ValueError, TypeError, KeyError, ConfigurationError:
         raise ConfigurationError("HTTP configuration is invalid.") from None

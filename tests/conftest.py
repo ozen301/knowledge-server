@@ -16,6 +16,8 @@ def _clear_knowledge_root(monkeypatch: pytest.MonkeyPatch) -> None:
     guards environment lookups only; it does not isolate the filesystem.
     """
     monkeypatch.delenv("KNOWLEDGE_ROOT", raising=False)
+    monkeypatch.delenv("KNOWLEDGE_MODEL_DIR", raising=False)
+    monkeypatch.delenv("KNOWLEDGE_CACHE_DIR", raising=False)
     monkeypatch.delenv("STATE_DIRECTORY", raising=False)
 
 

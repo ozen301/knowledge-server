@@ -10,8 +10,12 @@ request body within a size and time limit.
 
 import asyncio
 import logging
+import threading
 import time
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import Response
@@ -23,10 +27,12 @@ from knowledge_server.adapter.http_logging import EVENT_FORMAT, REQUEST_FORMAT
 from knowledge_server.adapter.server import create_server
 from knowledge_server.core.git import SSH_COMMAND
 from knowledge_server.core.paths import PathPolicy
+from knowledge_server.core.vector_cache import LocalEmbeddings, refresh_cache
 
 MAX_BODY_BYTES = 1024 * 1024
 BODY_TIMEOUT = 10.0
 MAX_REQUESTS = 32
+REFRESH_INTERVAL = 15 * 60.0
 
 _logger = logging.getLogger("knowledge_server.http")
 _METHODS = {
@@ -253,12 +259,59 @@ class HTTPApplication:
         return None
 
 
+class _Shutdown(Exception):
+    """The server is shutting down."""
+
+
+@asynccontextmanager
+async def refresh_in_background(
+    policy: PathPolicy,
+    embeddings: LocalEmbeddings,
+    interval: float = REFRESH_INTERVAL,
+) -> AsyncGenerator[None]:
+    """Refresh the vector cache now and then after every interval.
+
+    One thread runs all refreshes, so they never overlap. On exit, the active
+    refresh stops after its current passage.
+
+    Args:
+        policy: The path policy for the served directory.
+        embeddings: The model and cache that the server's searches use.
+        interval: Seconds between the end of one refresh and the next.
+    """
+    stop = threading.Event()
+
+    def checkpoint() -> None:
+        if stop.is_set():
+            raise _Shutdown
+
+    def run() -> None:
+        while not stop.is_set():
+            try:
+                refresh_cache(policy, embeddings, checkpoint=checkpoint)
+            except _Shutdown:
+                return
+            except Exception:  # noqa: BLE001, S110
+                # Retry any refresh failure silently at the next interval.
+                pass
+            stop.wait(interval)
+
+    thread = threading.Thread(target=run, name="knowledge-refresh")
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        await asyncio.to_thread(thread.join)
+
+
 def create_http_app(
     policy: PathPolicy,
     config: HTTPConfig,
     *,
     ripgrep: str,
     key_fetch: KeyFetch | None = None,
+    embeddings: LocalEmbeddings | None = None,
     vault_remote: str | None = None,
     state_directory: Path | None = None,
     ssh_command: str | None = SSH_COMMAND,
@@ -277,6 +330,9 @@ def create_http_app(
         ripgrep: The ripgrep executable used by knowledge search.
         key_fetch: Replaces the HTTPS signing-key fetch, for offline tests;
             None fetches from `config.jwks_url`.
+        embeddings: The local model and vector cache, which the application
+            refreshes in the background; None leaves ranked search with
+            keywords only.
         vault_remote: Vault remote URL; configuring it enables proposal tools.
         state_directory: Internal state directory; None uses STATE_DIRECTORY.
         ssh_command: Remote SSH command; None disables it for local tests.
@@ -288,6 +344,7 @@ def create_http_app(
     server = create_server(
         policy,
         ripgrep=ripgrep,
+        embeddings=embeddings,
         vault_remote=vault_remote,
         state_directory=state_directory,
         ssh_command=ssh_command,
@@ -302,6 +359,19 @@ def create_http_app(
         ),
         host="127.0.0.1",
     )
+    if embeddings is not None:
+        sdk_lifespan = sdk_app.router.lifespan_context
+
+        # Inside the lifespan, the refresh ends before shutdown is reported.
+        @asynccontextmanager
+        async def lifespan(app: Any) -> AsyncGenerator[Any]:
+            async with (
+                refresh_in_background(policy, embeddings),
+                sdk_lifespan(app) as state,
+            ):
+                yield state
+
+        sdk_app.router.lifespan_context = lifespan
     return HTTPApplication(
         sdk_app,
         config,

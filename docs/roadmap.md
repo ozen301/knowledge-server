@@ -1,9 +1,9 @@
 # Roadmap
 
-Status: no task is in progress. This document lists optional later work, the
-constraints on it, and how to define and finish a task. The [design
-decisions](design-decisions.md) record the decisions that later work must
-preserve.
+Follow the [accepted v2 design](v2/design.md) and
+[implementation plan](v2/implementation-plan.md) one
+[task](#active-tasks) at a time. The [design decisions](design-decisions.md)
+and current contracts still apply.
 
 ## How to add work
 
@@ -24,24 +24,32 @@ Revise the design decisions when evidence changes a decision.
 
 ## Active tasks
 
-None.
+### B10. Switch and verify the handoff
+
+Start only after the owner decides to deploy.
+[Prepare the real checkout](v2/implementation-plan.md#prepare-the-real-checkout)
+on the services NAS, then [move the public route](v2/implementation-plan.md#switch-and-roll-back)
+and verify each web client. Retire the old installation after the
+observation period and owner sign-off.
 
 ## Candidates
 
 | Idea | Trigger and constraint |
 |---|---|
-| Queries that require all of several words (AND), a rebuildable index such as SQLite FTS5, or ranking | Real questions fail because one literal phrase cannot combine separate words, or latency or search budgets block use; stale and missing sources must be handled |
+| An explicit all-terms option or persistent keyword index | Saved questions still need strict term matching or building the live index exceeds the search budget. Preserve source checks. |
 | Additional formats, likely text-based PDF first | Needed sources exist outside Markdown; hits must remain traceable to the original file and page or section |
-| Semantic retrieval with multilingual embeddings | The saved evaluation shows misses that lexical search cannot fix; exact search and CPU-only operation must remain useful |
 | Additional collections | A second explicitly configured root is needed; source identity and filtering must stay consistent across tools and caches |
-
-SQLite FTS5, document converters, and vector stores are candidates, not
-current dependencies. Choose them only after the repeatable evaluation
-demonstrates a need.
 
 ## Retrieval constraints
 
+V2 requires [hybrid retrieval](v2/design.md#retrieval-architecture) with
+Granite 311M and BM25. On saved questions the owner cares about, hybrid
+should recover supporting evidence missed by plausible keyword alternatives
+or reliably save a reformulation. Preserve exact lookup, reliable citations,
+qualified answers about missing facts and acceptable CPU use. Compare
+[results](v2/evaluation.md#cross-language-checks) under equal budgets.
+
 Preserve `knowledge_read` for line-oriented Markdown. If document conversion
 introduces page or section citations, add an appropriate document identifier
-and reader instead of forcing those formats into today's line model. Likewise,
-add explicit ranked or hybrid search modes rather than changing literal mode.
+and reader instead of forcing those formats into today's line model. Keep literal
+matching independent of the ranked tool.

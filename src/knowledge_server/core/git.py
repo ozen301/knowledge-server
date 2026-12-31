@@ -356,9 +356,11 @@ class ProposalBranches:
                 "blob",
             }:
                 raise KnowledgeError(DomainErrorCode.ACCESS_DENIED)
-            if index < len(components) - 1 and mode != "040000":
+            if index == len(components) - 1:
+                return mode, oid
+            if mode != "040000":
                 raise KnowledgeError(DomainErrorCode.NOT_A_DIRECTORY)
-        return mode, oid
+        raise AssertionError("A file path must have at least one component")
 
     def load(
         self, commit: str, path: str, limits: Limits | None = None

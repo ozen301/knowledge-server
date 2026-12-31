@@ -1,6 +1,6 @@
 """The knowledge tools, registered on an MCP SDK server.
 
-The three read tools are always served. The proposal tools, which use
+The four read tools are always served. The proposal tools, which use
 unreviewed branches, are served only when a vault remote is configured; the
 stdio entry point never does.
 
@@ -40,70 +40,64 @@ from knowledge_server.core.models import (
     ListProposalsResult,
     ListRequest,
     ListResult,
+    LiteralSearchRequest,
+    LiteralSearchResult,
+    PassageSearchRequest,
+    PassageSearchResult,
     ProposalReadRequest,
     ProposalResult,
     ProposeEditRequest,
     ProposeNoteRequest,
     ReadRequest,
     ReadResult,
-    SearchRequest,
-    SearchResult,
     invalid_argument_message,
 )
 from knowledge_server.core.paths import PathPolicy
+from knowledge_server.core.ranked import search_passages
 from knowledge_server.core.reader import list_directory, read_note
-from knowledge_server.core.search import search_notes
+from knowledge_server.core.search import search_literal
+from knowledge_server.core.vector_cache import LocalEmbeddings
 from knowledge_server.core.writer import propose_edit, propose_note
 
 _logger = logging.getLogger(__name__)
 # The HTTP log filter recognizes this record by its format string.
 TOOL_FAILURE_FORMAT = "%s failed with %s%s"
 
-_WRITE_GUIDANCE = (
-    " Note conventions for the vault are in AGENTS.md at the root, if it "
-    "exists. Note text links to other notes by their vault path."
+_LITERAL_SEARCH_DESCRIPTION = (
+    "Find literal text in vault lines. Up to five alternatives share one "
+    "limit in path and line order. Case is ignored by default. For questions "
+    "use knowledge_search_passages. Narrow a truncated search."
 )
-_SEARCH_DESCRIPTION = (
-    "Find lines in the Markdown notes of the knowledge vault that contain any "
-    f"of up to {DEFAULT_LIMITS.max_search_queries} literal texts. Put "
-    "alternative wordings, such as synonyms and translations, in one call. "
-    "Returns one match per line with its note path, line number, and a "
-    "snippet, ordered by path and line; max_results limits all queries "
-    "together. Matching ignores letter case unless case_sensitive is true. "
-    "There is no regular expression, word splitting, or relevance ranking; "
-    "narrow the path or queries when the result is truncated. Use "
-    "knowledge_read to read the lines around a match."
+_PASSAGE_SEARCH_DESCRIPTION = (
+    "Find ranked passages for a question about the vault. Send one to five "
+    "phrasings or translations together. Check the numbered lines for support. "
+    "Even unrelated passages can rank. Truncation alone does not warrant a retry."
 )
 _READ_DESCRIPTION = (
-    "Read a range of whole lines from one Markdown note in the knowledge "
-    "vault. Line numbers start at 1. Returns the lines, the actual range, the "
-    "total line count, and next_line for continuing a long note."
+    "Read numbered vault lines from a path. Follow next_line for more. "
+    "Pass the earlier hash as expected_sha256 to check the version."
 )
 _LIST_DESCRIPTION = (
-    "List one page of the visible notes and subdirectories directly inside a "
-    "directory of the knowledge vault. An empty path lists the root. Use "
-    "next_offset to get the next page."
+    "Browse one vault directory. Start at the root with an empty path. "
+    "Continue with next_offset."
+)
+_WRITE_GUIDANCE = (
+    " Save an unreviewed proposal. Use topic for a new branch or proposal to "
+    "revise one. Changes take effect only after the owner reviews and merges. "
+    "Note conventions are in AGENTS.md at the root if present. Links use vault "
+    "paths. After GIT_FAILED or a lost reply, the push may have succeeded. "
+    "Call knowledge_list_proposals, then use knowledge_read with proposal to "
+    "check the note on the revised branch or on each branch matching the "
+    "topic and path. Rule out a duplicate before retrying."
 )
 _PROPOSE_NOTE_DESCRIPTION = (
-    "Save a new Markdown note as a proposal on an unreviewed branch of the "
-    "knowledge vault. The note becomes part of the vault only after the user "
-    "reviews and merges the branch. path is the vault path the note should "
-    "have, such as Projects/Plan.md; no note may exist there. Pass topic, a "
-    "short name for the change, to start a new proposal branch, or pass "
-    "proposal, a branch name that an earlier write or knowledge_list_proposals "
-    "returned, to add the note to that branch." + _WRITE_GUIDANCE
+    "Propose a new Markdown note at an unused vault path." + _WRITE_GUIDANCE
 )
 _PROPOSE_EDIT_DESCRIPTION = (
-    "Propose exact text replacements in a note of the knowledge vault, on an "
-    "unreviewed proposal branch. The note changes only after the user reviews "
-    "and merges the branch. Pass topic, a short name for the change, to start "
-    "a new proposal branch, or pass proposal, a branch name that an earlier "
-    "write or knowledge_list_proposals returned, to revise that branch. Read "
-    "the note first, with the same proposal for a revision, and pass its "
-    "content_sha256 as base_sha256. Each old text must occur exactly once in "
-    "the text that knowledge_read shows, without line numbers; if it occurs "
-    "more than once, include surrounding lines until it is unique. The edits "
-    "apply in order, all or nothing." + _WRITE_GUIDANCE
+    "Read the note first, using the same proposal for a revision. Pass "
+    "content_sha256 as base_sha256. Replace exact text without line numbers. "
+    "Include surrounding lines to make each match unique. Edits apply "
+    "in order, all or nothing." + _WRITE_GUIDANCE
 )
 
 
@@ -112,6 +106,7 @@ def create_server(
     *,
     ripgrep: str,
     limits: Limits = DEFAULT_LIMITS,
+    embeddings: LocalEmbeddings | None = None,
     vault_remote: str | None = None,
     state_directory: Path | None = None,
     ssh_command: str | None = SSH_COMMAND,
@@ -119,13 +114,15 @@ def create_server(
     """Create a server that serves the knowledge tools.
 
     Blocking reads and writes run in a worker thread so that they do not
-    block the protocol loop. Search is awaited directly, so cancelling a
-    request cancels the search and kills its ripgrep process.
+    block the protocol loop. Both searches are awaited directly so
+    cancellation reaches the core operation.
 
     Args:
         policy: The policy for the vault root.
         ripgrep: Path of the ripgrep executable.
         limits: Limits for every operation.
+        embeddings: The local model and vector cache; None leaves ranked search
+            with keywords only.
         vault_remote: Vault remote URL; configuring it enables proposal tools.
         state_directory: Internal state directory; None uses STATE_DIRECTORY.
         ssh_command: Remote SSH command; None disables it for local tests.
@@ -145,8 +142,11 @@ def create_server(
         else None
     )
 
-    async def search(request: SearchRequest) -> SearchResult:
-        return await search_notes(policy, request, limits, ripgrep=ripgrep)
+    async def literal(request: LiteralSearchRequest) -> LiteralSearchResult:
+        return await search_literal(policy, request, limits, ripgrep=ripgrep)
+
+    async def ranked(request: PassageSearchRequest) -> PassageSearchResult:
+        return await search_passages(policy, request, limits, embeddings)
 
     async def read(request: ReadRequest) -> ReadResult:
         if isinstance(request, ProposalReadRequest) and request.proposal is not None:
@@ -171,20 +171,28 @@ def create_server(
 
     tools = [
         _tool(
-            "knowledge_search",
-            "Search notes",
-            _SEARCH_DESCRIPTION,
-            SearchRequest,
-            SearchResult,
-            search,
+            "knowledge_search_literal",
+            "Search literal text",
+            _LITERAL_SEARCH_DESCRIPTION,
+            LiteralSearchRequest,
+            LiteralSearchResult,
+            literal,
+        ),
+        _tool(
+            "knowledge_search_passages",
+            "Search passages",
+            _PASSAGE_SEARCH_DESCRIPTION,
+            PassageSearchRequest,
+            PassageSearchResult,
+            ranked,
         ),
         _tool(
             "knowledge_read",
             "Read note",
             _READ_DESCRIPTION
             + (
-                " Pass proposal, a proposal branch name, to read the note's "
-                "unreviewed version on that branch."
+                " Supply proposal to inspect an unreviewed branch. "
+                "Otherwise read the checkout."
                 if vault_remote is not None
                 else ""
             ),
@@ -206,10 +214,9 @@ def create_server(
             _tool(
                 "knowledge_list_proposals",
                 "List proposals",
-                "List the unreviewed proposal branches of the knowledge vault "
-                "and the notes that each one changes. Pass a branch name as "
-                "proposal to knowledge_read to read its version of a note, or "
-                "to a write tool to revise the branch.",
+                "List unreviewed branches and changed paths. Pass a branch name "
+                "as proposal to knowledge_read or a write tool to inspect or "
+                "revise it.",
                 ListProposalsRequest,
                 ListProposalsResult,
                 proposals,

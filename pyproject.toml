@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "knowledge-server"
-version = "0.1.0"
+version = "2.0.0"
 description = "MCP server that lets agents search, read, and cite a personal Markdown knowledge base."
 readme = "README.md"
 requires-python = ">=3.14"
@@ -13,15 +13,19 @@ dependencies = [
     "cryptography>=50,<51",
     "httpx2>=2.13,<3",
     "mcp>=2.2,<3",
+    "numpy>=2.6.0",
+    "onnxruntime>=1.32.0",
     "pydantic>=2,<3",
     "PyJWT[crypto]>=2.15,<3",
     "starlette>=1.7,<2",
+    "tokenizers>=1.0.1",
     "uvicorn>=0.54,<1",
 ]
 
 [project.scripts]
 knowledge-server = "knowledge_server.__main__:main"
 knowledge-server-http = "knowledge_server.adapter.http_main:main"
+knowledge-server-refresh = "knowledge_server.refresh:main"
 
 [dependency-groups]
 dev = [
@@ -36,7 +40,9 @@ packages = ["src/knowledge_server"]
 [tool.pyright]
 include = ["src", "tests"]
 pythonVersion = "3.14"
-typeCheckingMode = "basic"
+typeCheckingMode = "standard"
+reportDeprecated = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

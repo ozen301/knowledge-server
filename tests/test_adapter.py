@@ -13,12 +13,14 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+from fake_granite import FakeGranite, fake_embeddings
 from mcp import Client, StdioServerParameters
 from mcp_types import CallToolResult, TextContent
 
@@ -28,18 +30,24 @@ from knowledge_server.core.limits import DEFAULT_LIMITS
 from knowledge_server.core.models import (
     DomainErrorCode,
     KnowledgeError,
+    ListProposalsRequest,
+    ListProposalsResult,
     ListRequest,
     ListResult,
+    LiteralSearchRequest,
+    LiteralSearchResult,
+    PassageSearchRequest,
+    PassageSearchResult,
+    ProposalReadRequest,
     ProposalResult,
     ProposeEditRequest,
     ProposeNoteRequest,
     ReadRequest,
     ReadResult,
-    SearchRequest,
-    SearchResult,
 )
 from knowledge_server.core.paths import PathPolicy
 from knowledge_server.core.reader import list_directory, read_note
+from knowledge_server.core.vector_cache import refresh_cache
 
 type ProposalVault = tuple[Path, Path, Path, Callable[..., bytes]]
 
@@ -51,7 +59,12 @@ RG: str = _FOUND_RG
 SECRET = "SENTINEL-SECRET"
 PRIVATE_TEXT = "PRIVATE-EXCEPTION-TEXT"
 QUERY_TEXT = "QUERY-PRIVATE-TEXT"
-TOOL_NAMES = {"knowledge_search", "knowledge_read", "knowledge_list"}
+TOOL_NAMES = {
+    "knowledge_search_literal",
+    "knowledge_search_passages",
+    "knowledge_read",
+    "knowledge_list",
+}
 WRITE_TOOL_NAMES = {"knowledge_propose_note", "knowledge_propose_edit"}
 MAX_RESULTS = DEFAULT_LIMITS.max_search_results
 MAX_PAGE = DEFAULT_LIMITS.max_directory_page
@@ -162,7 +175,7 @@ def _published_schema(model: Any) -> dict[str, Any]:
 # Tool discovery
 
 
-def test_server_lists_three_tools_with_contract_schemas(vault: Path) -> None:
+def test_server_lists_four_tools_with_contract_schemas(vault: Path) -> None:
     """Schemas come from the request and result models the contract defines."""
 
     async def list_tools() -> Any:
@@ -173,7 +186,8 @@ def test_server_lists_three_tools_with_contract_schemas(vault: Path) -> None:
     assert set(tools) == TOOL_NAMES
 
     models = {
-        "knowledge_search": (SearchRequest, SearchResult),
+        "knowledge_search_literal": (LiteralSearchRequest, LiteralSearchResult),
+        "knowledge_search_passages": (PassageSearchRequest, PassageSearchResult),
         "knowledge_read": (ReadRequest, ReadResult),
         "knowledge_list": (ListRequest, ListResult),
     }
@@ -185,17 +199,23 @@ def test_server_lists_three_tools_with_contract_schemas(vault: Path) -> None:
     def properties(schema: dict[str, Any]) -> set[str]:
         return set(schema["properties"])
 
-    assert properties(tools["knowledge_search"].input_schema) == {
+    assert properties(tools["knowledge_search_literal"].input_schema) == {
         "queries",
         "path",
         "max_results",
         "case_sensitive",
     }
-    assert tools["knowledge_search"].input_schema["required"] == ["queries"]
+    assert tools["knowledge_search_literal"].input_schema["required"] == ["queries"]
+    assert properties(tools["knowledge_search_passages"].input_schema) == {
+        "queries",
+        "path",
+    }
+    assert tools["knowledge_search_passages"].input_schema["required"] == ["queries"]
     assert properties(tools["knowledge_read"].input_schema) == {
         "path",
         "start_line",
         "end_line",
+        "expected_sha256",
     }
     assert tools["knowledge_read"].input_schema["required"] == ["path"]
     assert properties(tools["knowledge_list"].input_schema) == {
@@ -207,10 +227,18 @@ def test_server_lists_three_tools_with_contract_schemas(vault: Path) -> None:
     for tool in tools.values():
         assert tool.input_schema["additionalProperties"] is False
 
-    assert properties(tools["knowledge_search"].output_schema or {}) == {
+    assert properties(tools["knowledge_search_literal"].output_schema or {}) == {
         "matches",
         "truncated",
         "skipped",
+    }
+    assert properties(tools["knowledge_search_passages"].output_schema or {}) == {
+        "method",
+        "fallback",
+        "coverage",
+        "notes",
+        "skipped",
+        "truncated",
     }
     assert properties(tools["knowledge_read"].output_schema or {}) == {
         "path",
@@ -262,9 +290,25 @@ def test_write_tools_are_served_only_when_enabled(
         async with Client(server) as client:
             return await client.list_tools()
 
-    assert {tool.name for tool in _run(list_tools(False)).tools} == TOOL_NAMES
+    disabled = {tool.name: tool for tool in _run(list_tools(False)).tools}
+    assert set(disabled) == TOOL_NAMES
+    assert "proposal" not in disabled["knowledge_read"].description
     tools = {tool.name: tool for tool in _run(list_tools(True)).tools}
     assert set(tools) == TOOL_NAMES | WRITE_TOOL_NAMES | {"knowledge_list_proposals"}
+    for name in TOOL_NAMES - {"knowledge_read"}:
+        assert tools[name] == disabled[name]
+    read = tools["knowledge_read"]
+    assert read.input_schema == _published_schema(ProposalReadRequest)
+    assert read.output_schema == disabled["knowledge_read"].output_schema
+    listing = tools["knowledge_list_proposals"]
+    assert listing.input_schema == _published_schema(ListProposalsRequest)
+    assert listing.output_schema == _published_schema(ListProposalsResult)
+    assert read.annotations == disabled["knowledge_read"].annotations
+    assert listing.annotations.read_only_hint is True
+    assert listing.annotations.destructive_hint is False
+    assert listing.annotations.idempotent_hint is True
+    assert listing.annotations.open_world_hint is False
+    assert "knowledge_read" in listing.description and "revise" in listing.description
     for name, model in (
         ("knowledge_propose_note", ProposeNoteRequest),
         ("knowledge_propose_edit", ProposeEditRequest),
@@ -277,10 +321,29 @@ def test_write_tools_are_served_only_when_enabled(
         assert tool.annotations.open_world_hint is False
         assert "are in AGENTS.md at the root" in tool.description
         assert "vault path" in tool.description
+        for phrase in (
+            "GIT_FAILED",
+            "lost reply",
+            "push may have succeeded",
+            "knowledge_list_proposals",
+            "knowledge_read",
+            "topic for a new branch or proposal to revise one",
+            "revised branch",
+            "topic and path",
+            "duplicate",
+            "unreviewed",
+            "reviews and merges",
+        ):
+            assert phrase in tool.description
+    assert "proposal" in read.description and "checkout" in read.description
+    assert "unused" in tools["knowledge_propose_note"].description
+    edit = tools["knowledge_propose_edit"].description
+    assert "Read the note first, using the same proposal for a revision" in edit
+    assert "without line numbers" in edit
+    assert "content_sha256 as base_sha256" in edit
+    assert "surrounding lines" in edit and "in order, all or nothing" in edit
     assert tools["knowledge_propose_note"].annotations.destructive_hint is False
     assert tools["knowledge_propose_edit"].annotations.destructive_hint is True
-    assert tools["knowledge_list_proposals"].annotations.read_only_hint is True
-    assert "proposal" in tools["knowledge_read"].input_schema["properties"]
 
 
 def test_adapter_writes_and_reads_proposal_branches(
@@ -333,6 +396,15 @@ def test_adapter_writes_and_reads_proposal_branches(
                 )
             )
             assert edited["proposal"] == note["proposal"]
+            stale = await client.call_tool(
+                "knowledge_read",
+                {
+                    "path": "new.md",
+                    "proposal": note["proposal"],
+                    "expected_sha256": read["content_sha256"],
+                },
+            )
+            assert _error(stale)["code"] == "STALE_CONTENT"
             listing = _success(await client.call_tool("knowledge_list_proposals", {}))
             assert listing["proposals"] == [
                 {"proposal": note["proposal"], "paths": ["new.md"]}
@@ -342,9 +414,15 @@ def test_adapter_writes_and_reads_proposal_branches(
             missing = await client.call_tool("knowledge_read", {"path": "new.md"})
             assert _error(missing)["code"] == "NOT_FOUND"
             search = _success(
-                await client.call_tool("knowledge_search", {"queries": ["revised"]})
+                await client.call_tool(
+                    "knowledge_search_literal", {"queries": ["revised"]}
+                )
             )
             assert search["matches"] == []
+            ranked = await client.call_tool(
+                "knowledge_search_passages", {"queries": ["revised"]}
+            )
+            assert _success(ranked)["notes"] == []
             root = _success(await client.call_tool("knowledge_list", {}))
             assert "new.md" not in [entry["path"] for entry in root["entries"]]
 
@@ -364,7 +442,7 @@ def test_successful_calls_return_core_results_as_structured_content_and_json(
         _call_in_process(
             vault,
             [
-                ("knowledge_search", {"queries": ["ECC"]}),
+                ("knowledge_search_literal", {"queries": ["ECC"]}),
                 ("knowledge_read", {"path": "notes/alpha.md", "end_line": 2}),
                 ("knowledge_list", {"path": "notes"}),
             ],
@@ -389,7 +467,7 @@ def test_empty_results_are_successes_not_errors(vault: Path) -> None:
         _call_in_process(
             vault,
             [
-                ("knowledge_search", {"queries": ["no such text"]}),
+                ("knowledge_search_literal", {"queries": ["no such text"]}),
                 ("knowledge_list", {"path": "empty"}),
                 ("knowledge_read", {"path": "notes/beta.md", "start_line": 5}),
             ],
@@ -444,46 +522,50 @@ PAGE_RANGE = f"limit must be an integer from 1 to {MAX_PAGE}."
         (
             "knowledge_read",
             {"path": "notes/alpha.md", QUERY_TEXT: 1},
-            "Unknown argument. Valid arguments: path, start_line, end_line.",
+            "Unknown argument. Valid arguments: path, start_line, end_line, expected_sha256.",
         ),
         ("knowledge_read", {"path": 5, "start_line": 0}, f"{PATH_STRING} {START_LINE}"),
         (
-            "knowledge_search",
+            "knowledge_search_literal",
             {},
             QUERIES.replace("queries", "queries is required and", 1),
         ),
         (
-            "knowledge_search",
+            "knowledge_search_literal",
             {"query": "ECC"},
             QUERIES.replace("queries", "queries is required and", 1)
             + " Unknown argument. Valid arguments: queries, path, max_results, "
             "case_sensitive.",
         ),
-        ("knowledge_search", {"queries": "ECC"}, QUERIES),
-        ("knowledge_search", {"queries": []}, QUERIES),
-        ("knowledge_search", {"queries": ["ECC"] * (MAX_QUERIES + 1)}, QUERIES),
-        ("knowledge_search", {"queries": ["ECC", 5]}, QUERIES),
-        ("knowledge_search", {"queries": ["   "]}, SINGLE_LINE),
-        ("knowledge_search", {"queries": ["two\nlines"]}, SINGLE_LINE),
-        ("knowledge_search", {"queries": ["ECC", "one\x00two"]}, SINGLE_LINE),
+        ("knowledge_search_literal", {"queries": "ECC"}, QUERIES),
+        ("knowledge_search_literal", {"queries": []}, QUERIES),
+        ("knowledge_search_literal", {"queries": ["ECC"] * (MAX_QUERIES + 1)}, QUERIES),
+        ("knowledge_search_literal", {"queries": ["ECC", 5]}, QUERIES),
+        ("knowledge_search_literal", {"queries": ["   "]}, SINGLE_LINE),
+        ("knowledge_search_literal", {"queries": ["two\nlines"]}, SINGLE_LINE),
+        ("knowledge_search_literal", {"queries": ["ECC", "one\x00two"]}, SINGLE_LINE),
         (
-            "knowledge_search",
+            "knowledge_search_literal",
             {"queries": ["ECC", QUERY_TEXT * 40]},
             QUERIES,
         ),
         (
-            "knowledge_search",
+            "knowledge_search_literal",
             {"queries": ["ECC"], "max_results": MAX_RESULTS + 1},
             RESULTS_RANGE,
         ),
-        ("knowledge_search", {"queries": ["ECC"], "max_results": "[1]"}, RESULTS_RANGE),
         (
-            "knowledge_search",
+            "knowledge_search_literal",
+            {"queries": ["ECC"], "max_results": "[1]"},
+            RESULTS_RANGE,
+        ),
+        (
+            "knowledge_search_literal",
             {"queries": ["ECC"], "case_sensitive": "true"},
             "case_sensitive must be true or false.",
         ),
         (
-            "knowledge_search",
+            "knowledge_search_literal",
             {"queries": ["ECC"], "mode": "regex"},
             "Unknown argument. Valid arguments: queries, path, max_results, case_sensitive.",
         ),
@@ -511,7 +593,7 @@ def test_argument_descriptions_state_the_limits(vault: Path) -> None:
         return {tool.name: tool.input_schema["properties"] for tool in listed.tools}
 
     properties = _run(schemas())
-    search = properties["knowledge_search"]
+    search = properties["knowledge_search_literal"]
     assert f"from 1 to {MAX_RESULTS}" in search["max_results"]["description"]
     assert f"1 to {MAX_QUERIES} literal texts" in search["queries"]["description"]
     assert f"at most {MAX_QUERY} characters" in search["queries"]["description"]
@@ -534,8 +616,16 @@ def test_argument_descriptions_state_the_limits(vault: Path) -> None:
         ("knowledge_read", {"path": "notes"}, "UNSUPPORTED_TYPE"),
         ("knowledge_list", {"path": "notes/alpha.md"}, "NOT_A_DIRECTORY"),
         ("knowledge_list", {"path": ".hidden"}, "ACCESS_DENIED"),
-        ("knowledge_search", {"queries": [SECRET], "path": ".hidden"}, "ACCESS_DENIED"),
-        ("knowledge_search", {"queries": ["ECC"], "path": "missing"}, "NOT_FOUND"),
+        (
+            "knowledge_search_literal",
+            {"queries": [SECRET], "path": ".hidden"},
+            "ACCESS_DENIED",
+        ),
+        (
+            "knowledge_search_literal",
+            {"queries": ["ECC"], "path": "missing"},
+            "NOT_FOUND",
+        ),
     ],
 )
 def test_domain_errors_return_code_and_safe_message(
@@ -554,7 +644,7 @@ def test_domain_errors_return_code_and_safe_message(
 def test_search_does_not_reveal_hidden_or_symlinked_notes(vault: Path) -> None:
     """A whole-vault search skips content outside the visibility policy."""
     (result,) = _run(
-        _call_in_process(vault, [("knowledge_search", {"queries": [SECRET]})])
+        _call_in_process(vault, [("knowledge_search_literal", {"queries": [SECRET]})])
     )
     content = _success(result)
     assert content["matches"] == []
@@ -597,7 +687,11 @@ def _fail_once_async[**P, R](
 @pytest.mark.parametrize(
     ("tool", "function_name", "arguments"),
     [
-        ("knowledge_search", "search_notes", {"queries": [f"ECC {QUERY_TEXT}"]}),
+        (
+            "knowledge_search_literal",
+            "search_literal",
+            {"queries": [f"ECC {QUERY_TEXT}"]},
+        ),
         ("knowledge_read", "read_note", {"path": "notes/alpha.md"}),
         ("knowledge_list", "list_directory", {"path": "notes"}),
     ],
@@ -614,7 +708,7 @@ def test_unexpected_exception_returns_safe_internal_error(
     caplog.set_level(logging.DEBUG)
     error = RuntimeError(f"{vault}/notes/alpha.md {PRIVATE_TEXT}")
     original = getattr(server_module, function_name)
-    if function_name == "search_notes":
+    if function_name == "search_literal":
         replacement, calls = _fail_once_async(original, error)
     else:
         replacement, calls = _fail_once(original, error)
@@ -665,7 +759,13 @@ class _Launch:
     """
 
     def __init__(
-        self, directory: Path, root: Path, *, prelude: str = "", path: str | None = None
+        self,
+        directory: Path,
+        root: Path,
+        *,
+        prelude: str = "",
+        path: str | None = None,
+        variables: dict[str, str] | None = None,
     ) -> None:
         directory.mkdir(parents=True, exist_ok=True)
         self.stdout = directory / "stdout.log"
@@ -673,7 +773,7 @@ class _Launch:
         self.status = directory / "status"
         program = directory / "launcher.py"
         program.write_text(_launcher(prelude), encoding="utf-8")
-        environment = {"KNOWLEDGE_ROOT": str(root)}
+        environment = {"KNOWLEDGE_ROOT": str(root)} | (variables or {})
         if path is not None:
             environment["PATH"] = path
         self.parameters = StdioServerParameters(
@@ -732,19 +832,73 @@ def _socket_inodes(pid: int) -> set[str]:
 
 
 @pytest.mark.skipif(not Path("/proc/self/task").is_dir(), reason="needs Linux /proc")
-def test_stdio_session_serves_three_tools_and_exits_cleanly(
+def test_stdio_session_serves_four_tools_and_exits_cleanly(
     vault: Path, tmp_path: Path
 ) -> None:
     """A real SDK client drives the entry point over stdio."""
+    for index in range(6):
+        _write(vault, f"shared/{index}.md", "Shared evidence.\n")
+    (vault / "shared/invalid.md").write_bytes(b"\xff")
     launch = _Launch(tmp_path / "launch", vault)
+    before = _snapshot(vault)
 
     async def exercise() -> None:
         async with Client(launch.parameters) as client:
             tools = await client.list_tools()
             assert {tool.name for tool in tools.tools} == TOOL_NAMES
 
-            search = await client.call_tool("knowledge_search", {"queries": ["ECC"]})
+            search = await client.call_tool(
+                "knowledge_search_literal", {"queries": ["ECC"]}
+            )
             assert _success(search)["matches"][0]["path"] == "notes/alpha.md"
+            old_name = await client.call_tool("knowledge_search", {"queries": ["ECC"]})
+            assert old_name.is_error
+            ranked = _success(
+                await client.call_tool(
+                    "knowledge_search_passages", {"queries": ["ECC"]}
+                )
+            )
+            assert ranked["method"] == "bm25"
+            assert ranked["fallback"] == "semantic_unavailable"
+            assert ranked["coverage"] == "current"
+            assert len(ranked["notes"]) == 1
+            cited_note = ranked["notes"][0]
+            assert cited_note["path"] == "notes/alpha.md"
+            assert (
+                "2\tUse ECC memory." in cited_note["passages"][0]["text"].splitlines()
+            )
+            checked = _success(
+                await client.call_tool(
+                    "knowledge_read",
+                    {
+                        "path": cited_note["path"],
+                        "start_line": 2,
+                        "end_line": 2,
+                        "expected_sha256": cited_note["content_sha256"],
+                    },
+                )
+            )
+            assert checked["numbered_content"] == "2\tUse ECC memory.\n"
+            limited = _success(
+                await client.call_tool(
+                    "knowledge_search_passages",
+                    {"path": "shared", "queries": ["evidence"]},
+                )
+            )
+            assert limited["truncated"] is True
+            assert len(limited["notes"]) == 5
+            assert limited["skipped"] == {
+                "too_large": 0,
+                "invalid_text": 1,
+                "unreadable": 0,
+            }
+            invalid_ranked = await client.call_tool(
+                "knowledge_search_passages", {"queries": '["ECC"]'}
+            )
+            assert _error(invalid_ranked) == {
+                "code": "INVALID_ARGUMENT",
+                "message": QUERIES,
+            }
             read = await client.call_tool("knowledge_read", {"path": "notes/alpha.md"})
             assert _success(read)["total_lines"] == 3
             listing = await client.call_tool("knowledge_list", {})
@@ -764,6 +918,17 @@ def test_stdio_session_serves_three_tools_and_exits_cleanly(
             }
             again = await client.call_tool("knowledge_read", {"path": "notes/beta.md"})
             _success(again)
+            assert _snapshot(vault) == before
+            _write(vault, cited_note["path"], "Changed after ranking.\n")
+            stale = await client.call_tool(
+                "knowledge_read",
+                {
+                    "path": cited_note["path"],
+                    "start_line": 99,
+                    "expected_sha256": cited_note["content_sha256"],
+                },
+            )
+            assert _error(stale)["code"] == "STALE_CONTENT"
 
             server_processes = _descendants(os.getpid())
             assert server_processes
@@ -774,6 +939,95 @@ def test_stdio_session_serves_three_tools_and_exits_cleanly(
     _run(exercise())
     assert launch.status.read_text(encoding="utf-8") == "0"
     launch.check_stdout_is_protocol_only()
+
+
+def test_stdio_serves_hybrid_search_from_a_read_only_cache(
+    vault: Path, tmp_path: Path
+) -> None:
+    """The entry point uses the configured model and cache and writes neither."""
+    (vault / ".git").mkdir()
+    _write(vault, "notes/copies.md", "Nightly 保存 runs.\n")
+    cache = tmp_path / "cache"
+    refresh_cache(PathPolicy(vault), fake_embeddings(cache))
+    before = _snapshot(cache), _snapshot(vault)
+    prelude = f"""
+    sys.path.insert(0, {str(Path(__file__).parent)!r})
+    from fake_granite import FakeGranite
+    from knowledge_server.core import vector_cache
+
+    vector_cache.Granite = lambda model_dir: FakeGranite()
+    """
+    launch = _Launch(
+        tmp_path / "launch",
+        vault,
+        prelude=prelude,
+        variables={
+            "KNOWLEDGE_MODEL_DIR": str(tmp_path / "model"),
+            "KNOWLEDGE_CACHE_DIR": str(cache),
+        },
+    )
+
+    async def exercise() -> None:
+        async with Client(launch.parameters) as client:
+            ranked = _success(
+                await client.call_tool(
+                    "knowledge_search_passages", {"queries": ["archive"]}
+                )
+            )
+            assert (ranked["method"], ranked["fallback"]) == ("hybrid", None)
+            assert ranked["notes"][0]["path"] == "notes/copies.md"
+            assert ranked["notes"][0]["passages"][0]["text"] == "1\tNightly 保存 runs."
+
+    _run(exercise())
+    assert launch.status.read_text(encoding="utf-8") == "0"
+    launch.check_stdout_is_protocol_only()
+    assert launch.stderr.read_text(encoding="utf-8") == ""
+    assert (_snapshot(cache), _snapshot(vault)) == before
+
+
+def test_waiting_ranked_searches_do_not_block_other_tools(
+    vault: Path, tmp_path: Path
+) -> None:
+    """Reads, listings and literal search work while ranked searches wait."""
+    entered = threading.Event()
+    release = threading.Event()
+
+    class Blocked(FakeGranite):
+        def embed_query(self, text: str) -> Any:
+            entered.set()
+            assert release.wait(10)
+            return super().embed_query(text)
+
+    cache = tmp_path / "cache"
+    refresh_cache(PathPolicy(vault), fake_embeddings(cache))
+    server = create_server(
+        PathPolicy(vault), ripgrep=RG, embeddings=fake_embeddings(cache, Blocked())
+    )
+
+    async def exercise() -> None:
+        async with Client(server) as client:
+            waiting = [
+                asyncio.create_task(
+                    client.call_tool("knowledge_search_passages", {"queries": ["ECC"]})
+                )
+                for _ in range(40)
+            ]
+            try:
+                assert await asyncio.to_thread(entered.wait, 5)
+                async with asyncio.timeout(3):
+                    for name, arguments in (
+                        ("knowledge_read", {"path": "notes/alpha.md"}),
+                        ("knowledge_list", {}),
+                        ("knowledge_search_literal", {"queries": ["ECC"]}),
+                    ):
+                        _success(await client.call_tool(name, arguments))
+                assert not any(task.done() for task in waiting)
+            finally:
+                release.set()
+            for task in waiting:
+                assert _success(await task)["method"] == "hybrid"
+
+    _run(exercise())
 
 
 def test_stdio_unexpected_exception_is_logged_without_private_text(
@@ -833,7 +1087,7 @@ def test_stdio_cancelled_search_kills_ripgrep(vault: Path, tmp_path: Path) -> No
     async def exercise() -> None:
         async with Client(launch.parameters) as client:
             call = asyncio.create_task(
-                client.call_tool("knowledge_search", {"queries": ["ECC"]})
+                client.call_tool("knowledge_search_literal", {"queries": ["ECC"]})
             )
             while not pid_file.exists() or not pid_file.read_text().strip():
                 assert not call.done()

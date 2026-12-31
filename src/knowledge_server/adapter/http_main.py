@@ -5,6 +5,7 @@ import logging
 import os
 import shutil
 from pathlib import Path
+from typing import Never
 
 import uvicorn
 
@@ -15,12 +16,13 @@ from knowledge_server.adapter.synthetic import verify_synthetic_root
 from knowledge_server.config import ConfigurationError
 from knowledge_server.core.models import KnowledgeError
 from knowledge_server.core.paths import PathPolicy
+from knowledge_server.core.vector_cache import LocalEmbeddings
 
 _logger = logging.getLogger("knowledge_server.http")
 
 
 class _Parser(argparse.ArgumentParser):
-    def error(self, message: str) -> None:
+    def error(self, message: str) -> Never:
         # argparse's default diagnostics echo untrusted argument values.
         raise ConfigurationError("HTTP configuration is required.")
 
@@ -66,6 +68,9 @@ def main(argv: list[str] | None = None) -> int:
                 policy,
                 launch.http,
                 ripgrep=ripgrep,
+                embeddings=LocalEmbeddings.from_directories(
+                    launch.model_dir, launch.cache_dir
+                ),
                 vault_remote=launch.vault_remote,
             )
         except KnowledgeError, OSError, ValueError:

@@ -1,0 +1,496 @@
+{
+  "added_sections": {
+    "zh0.md": "# 家用存储服务器维护\n## 硬盘体检与校验计划\n\n机械硬盘阵列每月一号凌晨自动执行一次全盘奇偶校验，顺便检查坏道和重映射扇区计数。\n固态盘缓存池不跑奇偶校验，但每周会定时触发一次回收整理指令以维持写入速度。\n\n如果某块盘的温度连续超过五十度或者出现待映射扇区告警，先导出重要照片再停机更换，不要在阵列降级时顺手升级系统版本。",
+    "zh1.md": "# 异地回连家庭内网\n## 组网方案笔记\n\n出差在酒店用笔记本连回家里开发机时，不直接把远程终端端口暴露到公网，而是靠点对点加密隧道接入局域网。\n路由器上只保留一个高端口转发给中继节点，手机和平板则通过独立密钥配置只读访问权限。\n\n遇到公共无线网屏蔽常规协议端口时，切换到基于标准网页传输端口的备用通道通常就能连上。",
+    "zh2.md": "# 代码仓库安全规范\n## 误提交密钥后的补救\n\n如果不小心把接口令牌或配置文件提交进了本地历史记录，仅仅新增一条删除提交是不够的，旧快照里依然能翻出明文。\n必须在推送到公共托管平台之前重写历史把敏感文件彻底抹掉；要是已经推送出去了，就只能立刻作废旧密钥并重新签发，再强制覆盖远端分支。\n\n平时用提交前钩子扫描常见密钥格式，能拦住大多数手误。",
+    "zh3.md": "# 代理工具协议安全边界\n## 写入操作的防误删机制\n\n等知识库服务端将来开放修改和删除笔记的能力时，不能让大模型直接覆盖原文件。\n比较稳妥的做法是把工具权限限定在笔记根目录内部，拒绝路径穿越到上级目录，并且每次改写前自动把旧版本另存到隐藏回收目录里。\n\n批量修改超过三篇笔记的请求应当暂停执行，弹出差异摘要让用户手动确认后再落盘。",
+    "zh4.md": "# 笔记检索优化实验\n## 混合召回与分段重叠\n\n纯向量检索遇到专有名词、报错代码或精确版本号时容易漏掉目标，而纯关键词匹配又抓不住换了说法的笔记。\n把词频检索和向量相似度结果按排名倒数融合后，两类查询的召回率都更稳。\n\n切分长笔记时，给相邻分段保留约一成半的重叠文本，并在每段开头补上完整标题路径，可以减少跨段指代丢失。",
+    "zh5.md": "# 本地大模型推理调优\n## 上下文显存与层卸载\n\n把长篇资料塞进本地推理引擎时，真正把显存撑爆的往往不是模型权重本身，而是随对话长度线性膨胀的键值缓存。\n如果把这部分缓存压缩到八位精度，显存占用几乎减半，但摘要里偶尔会出现数字串位。\n\n显卡装不下全部网络层时，把最后几层留在内存里靠中央处理器接力虽然能跑通，生成速度却会断崖式下跌。",
+    "zh6.md": "# 目标检测调参记录\n## 密集小目标漏检问题\n\n工业零件图片里有很多挨得很近的微小螺钉，默认检测框去重阈值偏低时，相邻目标经常被误当成重复预测而合并删掉。\n把重叠抑制阈值适度调高，并改用带特征金字塔的高分辨率裁剪切片推理，召回率明显回升，但单张图的推理耗时翻了一倍多。\n\n此外训练集中正常样本远多于缺陷样本，需要给稀缺类别增加损失权重，否则模型只会盲目预测背景。",
+    "zh7.md": "# 自采第一视角数据记录\n## 佩戴机位与录制踩坑\n\n头戴式相机装在额头正中时，低头拧零件画面容易晃动，而且经常只拍到桌面边缘，后来改成胸口挂架加略微向下倾角才稳定拍全双手操作区。\n室内日光灯频闪导致高速快门下画面出现暗条纹，把帧率锁在每秒三十帧并匹配电网频率后消失。\n\n单块电池连续录高清视频不到五十分钟就过热降频，改接腰间移动电源供电才够录完一整套组装流程。",
+    "zh8.md": "# 视频标注流程规范\n## 双人复核与切分规则\n\n给自录操作视频打时间区间标签时，先让两位标注员独立标记动作起止点，再计算区间重合度，低于六成的片段必须开会统一口径。\n最容易扯皮的是拿取工具前的手部伸出阶段到底算不算正式步骤，后来规定统一从手指首次接触物体那一帧开始计时。\n\n长视频先按自然停顿粗切成两分钟以内的小段再分发，能明显降低标注疲劳带来的漏标。",
+    "zh9.md": "# 多模态读图踩坑记录\n## 反光表盘与幻觉纠偏\n\n用视觉模型读取仪表盘和纸质化验单时，玻璃反光或者折痕遮住某一位小数，模型常常会顺手编造一个看似合理的数值，而不是老实回答看不清。\n在提示词里明确要求为每个字段附带清晰度等级，遇到反光遮挡必须输出缺失标记，误报率下降了一大半。\n\n另外把原图按表头区域裁大后再送入模型，比直接塞整张高分辨率照片更容易读准密集小字。"
+  },
+  "queries": [
+    {
+      "direction": "ja-en",
+      "path": "computer-vision/object-detection-metrics.md",
+      "start_line": 3,
+      "short": "検出しきい値と再現率",
+      "detailed": "物体検出の適合率と再現率の曲線を描くとき、正検出や誤検出の件数が固定されない理由とスコアのしきい値の扱い方",
+      "alternative": "detection threshold recall"
+    },
+    {
+      "direction": "ja-en",
+      "path": "infrastructure/nas-configuration.md",
+      "start_line": 3,
+      "short": "自宅サーバーのメモリ容量",
+      "detailed": "自宅ストレージサーバー本体の物理スペック、特にエラー訂正機能付きメモリの容量と搭載しているプロセッサやマザーボードの構成",
+      "alternative": "server memory size"
+    },
+    {
+      "direction": "ja-en",
+      "path": "infrastructure/ubuntu-development-environment.md",
+      "start_line": 10,
+      "short": "仮想マシンのコア数の理由",
+      "detailed": "開発用の仮想マシンに全スレッドを割り当てずコア数を半分に抑えている理由と、コンパイル中に管理画面が重くなった経緯",
+      "alternative": "VM core count"
+    },
+    {
+      "direction": "ja-en",
+      "path": "infrastructure/ubuntu-development-environment.md",
+      "start_line": 48,
+      "short": "遠隔ログインの認証設定",
+      "detailed": "リモートログインでパスワード認証と管理者直ログインを禁止する設定と、エディタのサーバー側キャッシュが数ギガバイトに膨らむ注意点",
+      "alternative": "remote login authentication"
+    },
+    {
+      "direction": "ja-en",
+      "path": "infrastructure/ubuntu-development-environment.md",
+      "start_line": 99,
+      "short": "コンテナ導入後の再ログイン",
+      "detailed": "コンテナ基盤をディストリビューション標準パッケージではなく公式手順で入れた理由と、グループ追加後に再ログインしないと管理者権限が必要になる件",
+      "alternative": "container login"
+    },
+    {
+      "direction": "ja-en",
+      "path": "infrastructure/ubuntu-development-environment.md",
+      "start_line": 111,
+      "short": "起動時の共有マウント設定",
+      "detailed": "仮想マシンの起動時にネットワーク接続が確立されるまで共有フォルダの自動マウントを待機させ、マウント漏れを防ぐ設定方法",
+      "alternative": "mount shared folders at boot"
+    },
+    {
+      "direction": "ja-en",
+      "path": "infrastructure/ubuntu-development-environment.md",
+      "start_line": 179,
+      "short": "仮想マシンの保護対象外",
+      "detailed": "仮想マシン丸ごとのバックアップを取らない方針のもとで、未コミットの作業中コードや使い捨て実験フォルダが保護対象外になる注意点",
+      "alternative": "VM backup exclusions"
+    },
+    {
+      "direction": "ja-en",
+      "path": "infrastructure/ubuntu-development-environment.md",
+      "start_line": 204,
+      "short": "やめた開発環境の工夫",
+      "detailed": "以前試したものの運用をやめた開発環境の工夫、たとえばシンボリックリンクや権限がややこしかった共有方式や起動が遅かったコンテナ開発を捨てた理由",
+      "alternative": "abandoned development settings"
+    },
+    {
+      "direction": "ja-en",
+      "path": "knowledge-system/model-context-protocol.md",
+      "start_line": 32,
+      "short": "ノート書き込みは後回し？",
+      "detailed": "ナレッジベース連携サーバーの初期実装では、まず検索や閲覧などの読み取り専用機能に絞り、書き込み機能は後回しにすべきという方針",
+      "alternative": "postpone note writing"
+    },
+    {
+      "direction": "ja-en",
+      "path": "knowledge-system/semantic-search.md",
+      "start_line": 12,
+      "short": "少数のノートに索引は必要？",
+      "detailed": "数千件程度の個人ノート検索に大規模ベクトル索引ライブラリは大げさであり、総当たり計算で十分だという見解",
+      "alternative": "small collection vector index"
+    },
+    {
+      "direction": "zh-en",
+      "path": "computer-vision/object-detection-metrics.md",
+      "start_line": 3,
+      "short": "检测阈值和召回率",
+      "detailed": "绘制目标检测准确率与召回率曲线时，为什么正确检出和误报数量不是固定不变的，置信度门槛是怎么逐步调整的？",
+      "alternative": "detection threshold recall"
+    },
+    {
+      "direction": "zh-en",
+      "path": "infrastructure/nas-configuration.md",
+      "start_line": 3,
+      "short": "家用服务器内存容量",
+      "detailed": "家里那台存储服务器主机的实体硬件配置是什么，装了多大容量的纠错内存以及哪款处理器和主板？",
+      "alternative": "server memory size"
+    },
+    {
+      "direction": "zh-en",
+      "path": "infrastructure/ubuntu-development-environment.md",
+      "start_line": 10,
+      "short": "虚拟机核心数选择理由",
+      "detailed": "为什么不把全部线程都分给开发虚拟机而是限制虚拟核心数，编译代码时主机管理网页变卡的原因",
+      "alternative": "VM core count"
+    },
+    {
+      "direction": "zh-en",
+      "path": "infrastructure/ubuntu-development-environment.md",
+      "start_line": 48,
+      "short": "远程登录认证设置",
+      "detailed": "远程终端禁用密码登录和超级用户直接登录的安全配置，以及远程编辑器后台目录体积膨胀到几千兆的提醒",
+      "alternative": "remote login authentication"
+    },
+    {
+      "direction": "zh-en",
+      "path": "infrastructure/ubuntu-development-environment.md",
+      "start_line": 99,
+      "short": "安装容器后重新登录",
+      "detailed": "为什么不用系统自带仓库安装容器引擎而改用官方渠道，以及把账号加入权限组后为何要重新登录才能免提权运行",
+      "alternative": "container login"
+    },
+    {
+      "direction": "zh-en",
+      "path": "infrastructure/ubuntu-development-environment.md",
+      "start_line": 111,
+      "short": "开机时挂载共享目录配置",
+      "detailed": "虚拟机开机自动挂载局域网共享存储时，如何设置等待网络就绪再挂载以免启动后目录丢失",
+      "alternative": "mount shared folders at boot"
+    },
+    {
+      "direction": "zh-en",
+      "path": "infrastructure/ubuntu-development-environment.md",
+      "start_line": 179,
+      "short": "虚拟机备份遗漏的内容",
+      "detailed": "既然不对整台虚拟机做完整备份，哪些尚未提交的源码改动和临时实验目录没有备份保护、高危操作前要特别小心？",
+      "alternative": "VM backup exclusions"
+    },
+    {
+      "direction": "zh-en",
+      "path": "infrastructure/ubuntu-development-environment.md",
+      "start_line": 204,
+      "short": "放弃的开发环境配置",
+      "detailed": "之前尝试过但后来放弃的开发方案有哪些，比如因为软链接和文件权限混乱弃用的共享协议，以及启动太慢被淘汰的容器化开发环境？",
+      "alternative": "abandoned development settings"
+    },
+    {
+      "direction": "zh-en",
+      "path": "knowledge-system/model-context-protocol.md",
+      "start_line": 32,
+      "short": "笔记写入功能暂缓？",
+      "detailed": "搭建知识库工具服务端的第一阶段为什么要先只做检索和读取这类只读功能，把写入修改留到以后再加？",
+      "alternative": "postpone note writing"
+    },
+    {
+      "direction": "zh-en",
+      "path": "knowledge-system/semantic-search.md",
+      "start_line": 12,
+      "short": "少量笔记需要向量索引吗",
+      "detailed": "个人笔记只有几千篇时，为什么觉得引入超大规模向量索引库大材小用、直接暴力全量比对就够了？",
+      "alternative": "small collection vector index"
+    },
+    {
+      "direction": "en-ja",
+      "path": "computer-vision/ego4d.md",
+      "start_line": 1,
+      "short": "wearable video dataset size",
+      "detailed": "How many hours, countries, and participants are in that massive wearable-camera video corpus, and what are its five defined benchmark tracks?",
+      "alternative": "一人称映像 データセット 規模"
+    },
+    {
+      "direction": "en-ja",
+      "path": "computer-vision/一人称視点映像.md",
+      "start_line": 5,
+      "short": "downsides of first person footage",
+      "detailed": "Compared with an external third-person camera, what are the main advantages and visual drawbacks of recording from the viewpoint of the person performing the task?",
+      "alternative": "一人称映像 欠点"
+    },
+    {
+      "direction": "en-ja",
+      "path": "computer-vision/物体状態変化.md",
+      "start_line": 9,
+      "short": "same action different outcomes",
+      "detailed": "Why is recognizing the performed action not enough to verify whether a task step succeeded, and why can the exact same physical motion produce an effect on one target but nothing on another?",
+      "alternative": "同じ動作 違う結果"
+    },
+    {
+      "direction": "en-ja",
+      "path": "computer-vision/物体状態変化.md",
+      "start_line": 20,
+      "short": "instant of irreversible change",
+      "detailed": "Why do human annotators tend to disagree when marking the irreversible turning point of a transformation, and how is it distinguished from when the change actually finishes?",
+      "alternative": "不可逆の瞬間"
+    },
+    {
+      "direction": "en-ja",
+      "path": "computer-vision/物体状態変化.md",
+      "start_line": 30,
+      "short": "datasets for deforming objects",
+      "detailed": "Which existing video corpora cover unseen objects in unconstrained instructional videos, weak clip-level web labels, or segmenting objects whose appearance drastically deforms?",
+      "alternative": "物体変形 データセット"
+    },
+    {
+      "direction": "en-ja",
+      "path": "computer-vision/物体状態変化.md",
+      "start_line": 44,
+      "short": "before after frame comparison",
+      "detailed": "How does the simplest baseline collect snapshots before and after the transition moment to compare object appearance, and why does hand blockage make this approach unreliable?",
+      "alternative": "前後 フレーム 比較"
+    },
+    {
+      "direction": "en-ja",
+      "path": "computer-vision/物体状態変化.md",
+      "start_line": 61,
+      "short": "sequence model drawbacks",
+      "detailed": "What are the pros and cons of predicting state progression from the full video sequence directly—specifically regarding handling occlusion versus training data needs and interpretability?",
+      "alternative": "時系列モデル 欠点"
+    },
+    {
+      "direction": "en-ja",
+      "path": "computer-vision/物体状態変化.md",
+      "start_line": 75,
+      "short": "invisible assembly progress",
+      "detailed": "Why are binary before-and-after labels insufficient for gradual assembly workflows, and what non-visual signals might help detect changes that barely alter the appearance of an object?",
+      "alternative": "見えない組み立て進捗"
+    },
+    {
+      "direction": "en-ja",
+      "path": "computer-vision/物体状態変化.md",
+      "start_line": 90,
+      "short": "frame tolerance for evaluation",
+      "detailed": "What three sub-problems should state-change evaluation be split into, and why does the allowed frame margin around the true transition time make cross-paper comparison tricky?",
+      "alternative": "評価 フレーム 許容幅"
+    },
+    {
+      "direction": "en-ja",
+      "path": "llm/VLMメモ.md",
+      "start_line": 1,
+      "short": "reading numbers and units",
+      "detailed": "For photos containing numbers, measurement units, and text labels together, why might a vision-language model beat conventional text recognition, and why should evaluation compare standardized key-value fields instead of eyeballing readability?",
+      "alternative": "数字と単位の読み取り"
+    },
+    {
+      "direction": "zh-ja",
+      "path": "computer-vision/ego4d.md",
+      "start_line": 1,
+      "short": "第一视角数据集规模",
+      "detailed": "那个超大规模穿戴式第一视角视频数据集一共拍了多少小时、覆盖几个国家和多少位拍摄者，里面划分了哪五项评测任务？",
+      "alternative": "一人称映像 データセット 規模"
+    },
+    {
+      "direction": "zh-ja",
+      "path": "computer-vision/一人称視点映像.md",
+      "start_line": 5,
+      "short": "第一人称录像的缺点",
+      "detailed": "和第三方旁观视角相比，从操作者自身角度拍摄的视频在观察手部、物体和注意力方面有哪些优势，又存在哪些画面缺陷？",
+      "alternative": "一人称映像 欠点"
+    },
+    {
+      "direction": "zh-ja",
+      "path": "computer-vision/物体状態変化.md",
+      "start_line": 9,
+      "short": "相同动作不同结果",
+      "detailed": "为什么光靠识别人的动作类别无法判断工序有没有真正完成，而且完全相同的施力动作作用在不同对象上结果却截然不同？",
+      "alternative": "同じ動作 違う結果"
+    },
+    {
+      "direction": "zh-ja",
+      "path": "computer-vision/物体状態変化.md",
+      "start_line": 20,
+      "short": "不可逆的瞬间",
+      "detailed": "标注物体转变过程中不可逆转的临界时刻时，为什么不同标注员之间容易出现偏差，它和变化彻底完成的时间点有什么区别？",
+      "alternative": "不可逆の瞬間"
+    },
+    {
+      "direction": "zh-ja",
+      "path": "computer-vision/物体状態変化.md",
+      "start_line": 30,
+      "short": "物体形变数据集",
+      "detailed": "现有视频数据集对比里，分别有哪些面向开放世界未知物体的教学视频、只有视频级弱标注的网络视频，以及针对外形剧烈变形物体的分割追踪任务？",
+      "alternative": "物体変形 データセット"
+    },
+    {
+      "direction": "zh-ja",
+      "path": "computer-vision/物体状態変化.md",
+      "start_line": 44,
+      "short": "前后帧对比方法",
+      "detailed": "最简单的基准做法是怎样在转变瞬间前后抽取画面来对比物体外观变化的，为什么手部遮挡会让这种直接对比的方法行不通？",
+      "alternative": "前後 フレーム 比較"
+    },
+    {
+      "direction": "zh-ja",
+      "path": "computer-vision/物体状態変化.md",
+      "start_line": 61,
+      "short": "时序模型的缺点",
+      "detailed": "直接把整段视频按时间顺序建模来预测状态演变有什么利弊，特别是在抗遮挡能力与训练数据量、可解释性之间的权衡？",
+      "alternative": "時系列モデル 欠点"
+    },
+    {
+      "direction": "zh-ja",
+      "path": "computer-vision/物体状態変化.md",
+      "start_line": 75,
+      "short": "看不见的组装进度",
+      "detailed": "为什么简单的变化前后二元状态难以刻画逐步组装任务中的多阶段过程，对于外观几乎看不出差异的状态改变还需要借助哪些非视觉线索？",
+      "alternative": "見えない組み立て進捗"
+    },
+    {
+      "direction": "zh-ja",
+      "path": "computer-vision/物体状態変化.md",
+      "start_line": 90,
+      "short": "评估帧数容差",
+      "detailed": "物体状态变化的评测应该拆分成哪三个子维度，为什么时间定位里允许误差帧数的设定会让不同论文的结果很难直接横向比较？",
+      "alternative": "評価 フレーム 許容幅"
+    },
+    {
+      "direction": "zh-ja",
+      "path": "llm/VLMメモ.md",
+      "start_line": 1,
+      "short": "识别数字和单位",
+      "detailed": "面对同时包含数字、计量单位和标签文字的图片，为什么视觉语言模型可能比传统文字识别更好用，而且评测时不能只看表面像读对了而要转为结构化结果来比对？",
+      "alternative": "数字と単位の読み取り"
+    },
+    {
+      "direction": "en-zh",
+      "path": "zh0.md",
+      "start_line": 1,
+      "short": "drive integrity schedule",
+      "detailed": "How often are parity checks run on the spinning drives versus space reclamation on the solid-state cache, and what should you avoid doing if a disk starts overheating or showing bad-sector warnings?",
+      "alternative": "硬盘检查周期"
+    },
+    {
+      "direction": "en-zh",
+      "path": "zh1.md",
+      "start_line": 1,
+      "short": "home access from hotel",
+      "detailed": "When connecting back to the home development box from hotel Wi-Fi without exposing shell ports publicly, how do mobile devices get restricted permissions and what fallback helps if the hotel blocks normal tunnel ports?",
+      "alternative": "酒店连接家里"
+    },
+    {
+      "direction": "en-zh",
+      "path": "zh2.md",
+      "start_line": 1,
+      "short": "committed secret by mistake",
+      "detailed": "Why is making a new commit that deletes an accidentally tracked credential file not enough, what must you do if it was already pushed publicly, and how can future slips be caught automatically?",
+      "alternative": "误提交密钥"
+    },
+    {
+      "direction": "en-zh",
+      "path": "zh3.md",
+      "start_line": 1,
+      "short": "bulk note edit safeguards",
+      "detailed": "Once an assistant server is allowed to modify or delete personal notes, what safeguards prevent directory traversal, preserve overwritten versions, and require manual approval for bulk edits?",
+      "alternative": "批量编辑笔记 安全"
+    },
+    {
+      "direction": "en-zh",
+      "path": "zh4.md",
+      "start_line": 1,
+      "short": "chunk overlap ratio",
+      "detailed": "Why combine keyword frequency search with vector similarity via rank fusion, and how do overlapping segments and prepended heading paths reduce context loss when splitting long notes?",
+      "alternative": "分块重叠比例"
+    },
+    {
+      "direction": "en-zh",
+      "path": "zh5.md",
+      "start_line": 1,
+      "short": "long prompt memory spikes",
+      "detailed": "When feeding long documents into a local language model, what causes graphics memory to overflow besides model weights, what artifact can occur if that cache is compressed to eight bits, and what happens when spilling layers onto the main processor?",
+      "alternative": "长提示词 显存不足"
+    },
+    {
+      "direction": "en-zh",
+      "path": "zh6.md",
+      "start_line": 1,
+      "short": "tiny screws missed",
+      "detailed": "Why were closely packed tiny screws disappearing during detection post-processing, what tradeoff came from raising the duplicate-box threshold and using tiled high-resolution inference, and how is rare-defect imbalance handled during training?",
+      "alternative": "小螺丝 漏检"
+    },
+    {
+      "direction": "en-zh",
+      "path": "zh7.md",
+      "start_line": 1,
+      "short": "body camera mounting position",
+      "detailed": "Why was the wearable camera moved from the forehead to an angled chest mount for recording handwork, how were indoor lighting flicker bands eliminated, and how was battery overheating solved during long shoots?",
+      "alternative": "穿戴相机 安装位置"
+    },
+    {
+      "direction": "en-zh",
+      "path": "zh8.md",
+      "start_line": 1,
+      "short": "labeler disagreement rules",
+      "detailed": "In the manual labeling workflow for recorded videos, how are disagreements between two independent labelers resolved, what exact moment starts an action interval when reaching for a tool, and why are long clips split into short segments first?",
+      "alternative": "标注员 分歧"
+    },
+    {
+      "direction": "en-zh",
+      "path": "zh9.md",
+      "start_line": 1,
+      "short": "glare on meter readings",
+      "detailed": "When a vision model fabricates plausible numbers over glare or paper creases instead of saying a digit is unreadable, what prompting rule cut errors in half and why does cropping regions beat passing the whole high-resolution photo?",
+      "alternative": "仪表 反光 读数"
+    },
+    {
+      "direction": "ja-zh",
+      "path": "zh0.md",
+      "start_line": 1,
+      "short": "ディスク検査の頻度",
+      "detailed": "ハードディスク配列の整合性チェックとフラッシュ領域の最適化それぞれの実行頻度、および温度上昇や不良セクタ警告が出たときに避けるべき操作",
+      "alternative": "硬盘检查周期"
+    },
+    {
+      "direction": "ja-zh",
+      "path": "zh1.md",
+      "start_line": 1,
+      "short": "ホテルから自宅に接続",
+      "detailed": "出張先のホテルから自宅の開発機へ安全に繋ぐ際、携帯端末の権限をどう絞り、公衆の無線接続で通常ポートが塞がれているときにどう切り抜けるか",
+      "alternative": "酒店连接家里"
+    },
+    {
+      "direction": "ja-zh",
+      "path": "zh2.md",
+      "start_line": 1,
+      "short": "秘密鍵を誤ってコミット",
+      "detailed": "秘密鍵や認証情報を誤って履歴へ入れてしまったとき削除コミットを足すだけでは不十分な理由と、すでに外部へ送信済みの場合の対処および事前の自動防止策",
+      "alternative": "误提交密钥"
+    },
+    {
+      "direction": "ja-zh",
+      "path": "zh3.md",
+      "start_line": 1,
+      "short": "ノート一括編集の安全策",
+      "detailed": "ノート管理サーバーに編集や削除の権限を持たせるとき、親フォルダへの越境を防ぎ、上書き前の版を退避しつつ複数件の一括変更に手動承認を挟む安全策",
+      "alternative": "批量编辑笔记 安全"
+    },
+    {
+      "direction": "ja-zh",
+      "path": "zh4.md",
+      "start_line": 1,
+      "short": "分割時の重複率",
+      "detailed": "単語の一致検索とベクトル類似度検索を順位ベースで組み合わせる狙いと、長いメモを分割するとき前後の重なりや見出し経路を補う効果",
+      "alternative": "分块重叠比例"
+    },
+    {
+      "direction": "ja-zh",
+      "path": "zh5.md",
+      "start_line": 1,
+      "short": "長文でビデオメモリ不足",
+      "detailed": "ローカル言語モデルに長文を投入したとき重み以外にビデオメモリを圧迫する要因、そのキャッシュを低精度化した際の数字の乱れ、および一部層を通常メモリへ逃がしたときの速度低下",
+      "alternative": "长提示词 显存不足"
+    },
+    {
+      "direction": "ja-zh",
+      "path": "zh6.md",
+      "start_line": 1,
+      "short": "小さなネジの検出漏れ",
+      "detailed": "密集した小さな部品が後処理で消えてしまった原因、重複枠の抑制基準を緩めて高解像度の切り出し推論を導入した際の計算コスト増、および希少な不良品クラスへの学習時の重み付け",
+      "alternative": "小螺丝 漏检"
+    },
+    {
+      "direction": "ja-zh",
+      "path": "zh7.md",
+      "start_line": 1,
+      "short": "身体カメラの装着位置",
+      "detailed": "手元作業の自前撮影でカメラ位置を額から胸部の下向き固定へ変えた理由、室内照明のちらつき縞を消した設定、および長時間録画時のバッテリー発熱対策",
+      "alternative": "穿戴相机 安装位置"
+    },
+    {
+      "direction": "ja-zh",
+      "path": "zh8.md",
+      "start_line": 1,
+      "short": "ラベル付けの不一致",
+      "detailed": "録画データの手動ラベル付け運用で、二人の作業者間のズレをどう基準化して合意形成し、工具へ手を伸ばす動作の開始点をどこに定め、長尺動画を短く分ける狙いは何か",
+      "alternative": "标注员 分歧"
+    },
+    {
+      "direction": "ja-zh",
+      "path": "zh9.md",
+      "start_line": 1,
+      "short": "計器の反射と読み取り",
+      "detailed": "ガラスの反射や紙の折り目で読めない数値を画像モデルが勝手に補完してしまう問題に対し、誤読を半減させた指示方法と、全体画像より部分拡大のほうが細かい文字に強い理由",
+      "alternative": "仪表 反光 读数"
+    }
+  ]
+}

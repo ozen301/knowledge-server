@@ -35,7 +35,11 @@ class Limits:
         max_directory_page: Largest `limit`, that is, the most entries one
             listing call may return. Callers page through larger directories
             with `offset`.
-        search_deadline_seconds: Time limit for a whole search operation.
+        search_deadline_seconds: Time limit for a whole literal search.
+        passage_deadline_seconds: Time limit for passage selection and verification.
+        inference_deadline_seconds: Time from the start of a ranked search after
+            which it stops waiting for embeddings and uses keyword ranking.
+        max_passage_result_bytes: Maximum compact UTF-8 JSON bytes in a ranked result.
         max_search_entries: Most filesystem entries one search may inspect,
             counted before visibility filtering.
         max_search_source_bytes: Most raw file bytes one search may load while
@@ -63,6 +67,9 @@ class Limits:
     default_directory_page: int = 100
     max_directory_page: int = 200
     search_deadline_seconds: float = 10.0
+    passage_deadline_seconds: float = 30.0
+    inference_deadline_seconds: float = 25.0
+    max_passage_result_bytes: int = 32 * 1024
     max_search_entries: int = 10_000
     max_search_source_bytes: int = 16 * 1024 * 1024
     max_search_output_bytes: int = 4 * 1024 * 1024

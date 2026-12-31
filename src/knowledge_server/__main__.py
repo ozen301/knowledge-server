@@ -11,6 +11,7 @@ import sys
 from knowledge_server.adapter.server import create_server
 from knowledge_server.config import ConfigurationError, load_config
 from knowledge_server.core.paths import PathPolicy
+from knowledge_server.core.vector_cache import LocalEmbeddings
 
 _logger = logging.getLogger("knowledge_server")
 
@@ -41,7 +42,8 @@ def main() -> int:
     if ripgrep is None:
         _logger.error("ripgrep (rg) was not found on PATH.")
         return 1
-    create_server(policy, ripgrep=ripgrep).run("stdio")
+    embeddings = LocalEmbeddings.from_directories(config.model_dir, config.cache_dir)
+    create_server(policy, ripgrep=ripgrep, embeddings=embeddings).run("stdio")
     return 0
 
 

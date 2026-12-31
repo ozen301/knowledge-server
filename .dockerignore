@@ -1,0 +1,7 @@
+**
+!pyproject.toml
+!uv.lock
+!README.md
+!src/knowledge_server/**/*.py
+!src/knowledge_server/adapter/synthetic-vault.json
+!tests/fixtures/vault/**/*.md

@@ -1,6 +1,6 @@
 # Tool contract
 
-Status: agreed implementation contract. This document specifies the three
+Status: agreed implementation contract. This document specifies the four
 read tools, the three [proposal tools](#write-proposals), their limits, and
 their errors. Changes should update this document and the corresponding tests
 together. The protected [HTTP entry point](http-contract.md) serves the read
@@ -70,6 +70,74 @@ Validate a relative API path's lexical form before checking hidden components
 or filesystem existence. The [error mappings](#error-and-change-behavior)
 define the resulting codes and the remaining order of checks.
 
+## Local embeddings
+
+Stdio accepts optional `KNOWLEDGE_MODEL_DIR` and `KNOWLEDGE_CACHE_DIR`
+settings. HTTP uses the [launch configuration](http-contract.md#launch-configuration).
+Configure both directories or neither. Use absolute paths to separate
+directories outside the project, vault checkout and proposal repository.
+Resolve symlinks before checking for overlap. Reserve a private cache
+directory for each authorized root. Literal search never uses these
+files. Ranked search [falls back to BM25](#knowledge_search_passages)
+without them. The server never downloads models. Only a
+[cache refresh](#cache-refresh) writes the cache.
+
+Local inference uses the [pinned Granite 311M R2 U8 files](v2/evaluation.md#repeat-the-model-trial)
+on CPU. Verify the model and tokenizer before loading. Use the first
+token of the last hidden layer without a prompt prefix. Normalize each
+768-dimensional float32 vector to unit length and score by dot product.
+Reject invalid shapes, nonfinite values and zero norms. Never expose
+runtime diagnostics, paths, queries or note text in errors or logs.
+
+Measure complete inputs including special tokens without padding or
+truncation. Fit passages to 256 tokens using the
+[source splitting rules](v2/design.md#markdown-passages). Preserve
+decoded body text in order with exact line and character offsets.
+Shorten repeated context before splitting the body. Reject an input
+that cannot fit. Keep a query intact within the model's 32,768-token
+limit.
+
+Each process loads the model on first use and shares one session between
+ranked searches and any background refresh. Run one inference at a time.
+A refresh submits one passage at a time and waits while any search is
+using the model. A search queues at most one inference. On cancellation
+or timeout, remove it from the queue. An inference that has already
+started keeps the model busy until it ends, and its result is dropped.
+If loading fails, the next request tries again.
+
+Only passage vectors, hashes of exact inputs, the embedding configuration
+fingerprint and cache format version may persist in a retrieval cache.
+Follow the [reuse rules](v2/design.md#what-may-persist). Keep paths,
+headings, source text, queries and query vectors out of persistent state.
+The checkout determines visibility and citations. No tool writes this cache.
+
+### Cache refresh
+
+A refresh makes the cache hold one vector for each distinct passage input
+under the root. `knowledge-server-refresh` runs one refresh with the stdio
+settings and requires both embedding directories. It exits with status 0
+after a refresh, or 1 with a fixed message on failure. It reports only the
+number of vectors computed and reused. The HTTP server
+[refreshes in the background](http-contract.md#background-cache-refresh).
+
+- Hold an exclusive lock on the cache directory. A second refresh of the
+  same cache fails without changing anything.
+- Create the cache directory with mode 0700 if it is missing and its files
+  with mode 0600. Remove staging files left by an interrupted refresh.
+- Scan the root with the path policy, loader, skip rules and scan budget
+  of ranked search. There is no deadline.
+- Reuse a stored vector only if the format version, configuration
+  fingerprint and input hash match and it is a finite unit vector of the
+  right length. Compute the others. Rebuild an unusable cache from scratch.
+- If the cache already holds exactly the required valid vectors, leave the
+  file unchanged.
+- Otherwise write a staging file and scan again. If the readable paths,
+  hashes or skipped sources differ, or any step fails, discard the staging
+  file and keep the previous cache.
+- Validate the closed staging file and publish it by atomic replacement.
+  A search reads one published file for its whole request, including the
+  retry.
+
 ## Initial limits
 
 These values are enforced. Tests may inject smaller limits to exercise
@@ -80,12 +148,15 @@ boundaries without large or slow fixtures.
 | Maximum readable/searchable file size | 1 MiB |
 | Maximum queries per search | 5 |
 | Maximum query length | 512 Unicode code points, for each query |
-| Search results: default / maximum | 20 / 50 |
+| Literal search results: default / maximum | 20 / 50 |
 | Maximum snippet length | 300 Unicode code points |
 | Read range: default / maximum | 200 / 200 lines |
 | Maximum returned read content | 32 KiB of UTF-8 line text, without line-number prefixes |
 | Directory page: default / maximum | 100 / 200 entries |
-| Search deadline for the full operation | 10 seconds |
+| Literal / ranked search deadline | 10 / 30 seconds |
+| Waiting and embedding in a ranked search | Until second 25 of the request |
+| Ranked searches running at once per process | 2 |
+| Maximum ranked result (compact UTF-8 JSON) | 32 KiB |
 | Maximum filesystem entries visited per search | 10,000 |
 | Maximum source bytes per search | 16 MiB |
 | Maximum subprocess output per search | 4 MiB |
@@ -131,10 +202,10 @@ specification](https://modelcontextprotocol.io/specification/2026-07-28/server/t
 [SDK structured
 output](https://py.sdk.modelcontextprotocol.io/servers/structured-output/).
 
-### knowledge_search
+### knowledge_search_literal
 
 ```text
-knowledge_search(
+knowledge_search_literal(
     queries: list[str],
     path: str = "",
     max_results: int = 20,
@@ -280,10 +351,91 @@ caller's `max_results` limit produces a successful truncated response.
 ripgrep's JSON output contains each matching line in full, so a few matches on
 very long lines can exceed the output budget.
 
+### knowledge_search_passages
+
+```text
+knowledge_search_passages(queries: list[str], path: str = "")
+```
+
+Use ranked search for questions. The path, query count, length, character
+restrictions, skip counts and explicit target errors are the same as for
+[literal search](#knowledge_search_literal). There is no query syntax.
+Use literal search for exact punctuation or spelling.
+
+- Build one in-memory SQLite FTS5 index per attempt over the current
+  [Markdown sections](v2/design.md#markdown-passages), including titles
+  and ancestor headings. Index a frontmatter title by its value. Keep
+  the field name in the preamble only. Normalize to NFC for matching. Use overlapping
+  character pairs in Japanese and Chinese runs and retain isolated
+  characters. Bind quoted terms as alternatives. A query with no terms
+  contributes no BM25 hits.
+- Rank the sections for each query with BM25 and by the dot product of
+  [Granite vectors](#local-embeddings). The best piece of a split section
+  gives its vector score. Take up to ten sections per method, breaking
+  ties by path and then starting line.
+- In request order, take each query's best vector hit and then its best
+  BM25 hit. Repeat for each following rank. Skip empty places and
+  repeated sections. Select at most the larger of five and twice the
+  query count. Group by path in first-hit order.
+- Read vectors from the cache by input hash. Embed the queries and any
+  missing passages in memory, once per distinct input in the request.
+- Use BM25 alone for all queries if the model or cache is missing,
+  unusable or not configured, an input cannot fit, inference fails, or
+  embedding is incomplete at second 25 of the request. The retry
+  below shares this limit. Never combine partial vector scores with BM25.
+- Recheck all paths, raw hashes and skipped sources, including for an
+  empty selection. On change, discard the result and retry once from
+  discovery. Return no notes and incomplete coverage on further change.
+  Use lines from the same bounded load that verified their hash.
+- Count all scans and retries against one entry, byte and time budget.
+  Stop work on cancellation. Exceeding a scan budget or the deadline
+  returns `SEARCH_LIMIT_EXCEEDED`. An unavailable or failed FTS5 search
+  returns `SEARCH_FAILED` without SQLite diagnostics.
+- Run at most two ranked searches at once in each process. Others wait,
+  and the wait counts against their deadlines. Reads, listings and literal
+  searches do not wait for ranked searches.
+
+Return `method`, `fallback`, `coverage` (`current` or `incomplete`),
+`skipped`, `truncated` and `notes`. `method` is `hybrid` when both
+rankings covered every query, with a null `fallback`. Otherwise it is
+`bm25` and `fallback` is `semantic_unavailable`. Visibility, verification
+and citations are the same for both methods.
+
+Each note has a root-relative `path`, raw `content_sha256`, `metadata`
+and `passages`. When space permits, include frontmatter fields `status`,
+`tags`, `date`, `created` and `updated` as original `line` and `text`
+pairs in `metadata`. These are context only. They never filter results or
+resolve conflicts.
+
+Each passage contains inclusive `start_line` and `end_line`, original
+numbered `text` (one-based number, tab and text, separated by LF), and
+`headings` with source `line` and `text` outside the excerpt.
+Attribute introductions to their enclosing headings, excluding child
+headings. Give omitted ranges as `omitted` entries
+with `start_line` and `end_line`. Mark split blocks with `partial`.
+Include `next_heading_line` and `next_heading` text when available.
+Use null for absent navigation cues.
+
+Fit short excerpts in rank order before expanding them within the JSON
+limit, before the MCP text copy. Prefer complete sections. For long
+sections start near a matching line. If a vector hit selected the section,
+look for that line within its best piece, otherwise start at the first
+line of the piece, and show the rest of the piece before other context.
+Prefer a body line over a heading on a tie. Keep neighboring blocks
+together where possible. Retain table labels with rows and cite disjoint
+ranges separately. Merge overlapping ranges in a note. Include immediate
+parent introductions of up to 1 KiB of UTF-8 line text with LF when space
+permits and point to omitted introductions.
+Keep a line pointer when the next heading text cannot fit. Preserve whole
+lines. Set `truncated` if a count or byte limit drops distinct candidates
+from the combined lists of up to ten hits per method and query. Omitted
+context alone does not imply truncation.
+
 ### knowledge_read
 
 ```text
-knowledge_read(path: str, start_line: int = 1, end_line: int | null = null)
+knowledge_read(path: str, start_line: int = 1, end_line: int | null = null,
+               expected_sha256: str | null = null)
 ```
 
 When the HTTP entry point serves the [proposal tools](#write-proposals),
@@ -293,6 +445,11 @@ reads the note from its tip, with the same results, limits, and errors as a
 read from the root and the path policy of proposals. Without `proposal`, it
 reads from the root.
 
+- Optionally pass `expected_sha256` as 64 lowercase hexadecimal digits.
+  After path, size and encoding checks, compare it with the SHA-256 of
+  the raw bytes used for this read, including on a proposal branch.
+  A mismatch returns `STALE_CONTENT` before formatting any lines, even
+  beyond EOF. Omit the hash or pass null for a fresh read.
 - Line numbers are one-based and inclusive. `end_line=null` requests the
   default read range from `start_line`. Explicit ranges must fit the maximum
   read range.
@@ -416,7 +573,8 @@ the commits in a bare repository of its own and pushes them to the vault remote.
   other failure of Git or the vault remote, including the [Git
   limits](#initial-limits), returns `GIT_FAILED`. A tool returns its result only
   after the push succeeds. If the connection fails during a push, the remote may
-  still have accepted it; list the proposals before a retry.
+  still have accepted it. Follow the [recovery checks](#recover-after-an-uncertain-push)
+  before retrying.
 - **Results.** Both write tools return `proposal`, the branch name; `path`,
   the root-relative note path; and `content_sha256`, the SHA-256 of the
   bytes written. That is the hash `knowledge_read` reports for the note on
@@ -427,15 +585,24 @@ the commits in a bare repository of its own and pushes them to the vault remote.
   because it only adds a note. `knowledge_propose_edit` is destructive,
   because it replaces text. `knowledge_list_proposals` has the read tools'
   annotations.
-- **Descriptions.** Both write descriptions say that the tool saves a
-  proposal on an unreviewed branch, which the user reviews and merges, and
-  when to pass `topic` or `proposal`. The description of
-  `knowledge_propose_edit` also says to include surrounding lines when a
-  text to replace is not unique. Both descriptions say that the note
-  conventions for the vault are in `AGENTS.md` at the root, if it exists,
-  and that note text links to another note by its vault path. They say what
-  the tools do and what their arguments need, not when a client may call
-  them. The description of `knowledge_read` explains `proposal`.
+- **Descriptions.** When proposals are enabled, `knowledge_read` explains
+  that `proposal` selects an unreviewed branch and omitting it reads the
+  checkout. `knowledge_list_proposals` explains how to use a listed branch
+  to inspect or revise a proposal.
+- Both write descriptions explain that `topic` starts a new branch and
+  `proposal` revises one. Changes take effect only after owner review and
+  merge. Root `AGENTS.md` holds note conventions if present. Links use
+  vault paths. Client permission rules stay outside the tool descriptions.
+- `knowledge_propose_note` specifies an unused path. `knowledge_propose_edit`
+  explains how to read the same version, pass `content_sha256` as
+  `base_sha256` and replace exact text without line numbers. Include
+  surrounding lines to make matches unique. Edits apply in order, all or
+  nothing.
+- Both write descriptions warn that a push may succeed despite
+  `GIT_FAILED` or a lost reply. They direct callers to list proposals
+  and read the note on the revised branch or on each branch
+  matching the topic and path. [Rule out a duplicate](#recover-after-an-uncertain-push)
+  before retrying.
 
 #### knowledge_propose_note
 
@@ -500,12 +667,31 @@ The tool fetches `main` and all proposal branches from the vault remote and
 returns `proposals`, ordered by branch name. Each entry has `proposal`, the
 branch name, and `paths`, the notes that the branch changes, relative to the
 root and sorted. These are the notes that differ between the branch tip and
-its merge base with `main`, so the list of a merged branch is empty until
-the vault owner deletes the branch. Paths outside the root and entries that
-the path policy excludes, such as hidden paths, symlinks, and non-Markdown
-files, are left out, and so are branches whose names do not match the
-pattern. A listing that scans more branches and changed paths than the
+its merge base with `main`. If the tip is an ancestor of `main`, the branch
+remains listed with empty `paths` until deletion. A squash merge leaves
+the tip outside that ancestry, so the original paths can still appear.
+Exclude paths outside the root, entries hidden by the path policy
+(including symlinks and non-Markdown files) and branches whose names do
+not match the pattern. A listing that scans more branches and changed paths than the
 [listing limit](#initial-limits) returns `DIRECTORY_LIMIT_EXCEEDED`.
+
+#### Recover after an uncertain push
+
+After a write returns `GIT_FAILED` or loses its reply, list proposals
+before retrying. A push may have reached the remote.
+
+- For a revision, read the intended path on the known branch with
+  `knowledge_read` and `proposal`. A revision can leave the listing
+  unchanged.
+- For a new proposal, look for branches matching the topic and path.
+  Read each candidate explicitly. Repeating a write with `topic`
+  generates a fresh suffix and can create a duplicate.
+
+Compare the intended change with the branch text. If present, report
+what you found and avoid repeating the write. If absent, check for
+intervening changes and use the current note hash for an edit. If the
+push may still be in flight, a known branch disappeared, or the evidence
+is ambiguous, wait or ask the owner to check before retrying.
 
 ## Error and change behavior
 
@@ -560,10 +746,11 @@ Each operation on the root reads the local vault checkout on a best-effort
 basis.
 Concurrent edits may affect a read, and search locations can become stale
 before a subsequent call. Read derives its content, line count, and hash
-from the bounded bytes it loads. There is no snapshot guarantee or
-general concurrent-edit detection; only an edit proposal checks
-`base_sha256`. Do not cache content between requests. Callers can repeat
-search/read if a note changes.
+from the bounded bytes it loads. The checkout can still change after
+verification. Reads can check `expected_sha256` and edit proposals require
+`base_sha256`. Only the [embedding cache](#local-embeddings) may retain
+derived retrieval data between requests. Repeat the search or read if a
+note changes.
 
 ## Required behavioral examples
 

@@ -762,3 +762,16 @@ def test_new_proposal_uses_imported_oid(
     assert git(remote, "rev-parse", f"{result.proposal}^").strip() == imports[0]
     assert git(remote, "show", f"{result.proposal}:note.md") == b"three\ntwo\n"
     assert git(remote, "show", f"{result.proposal}:other.md") == b"new committed note\n"
+
+
+def test_versioned_proposal_read(proposal_vault: ProposalVault) -> None:
+    """A hash identifies the selected branch's version of the note."""
+    store = _store(proposal_vault)
+    first = _note(store, path="new.md")
+    request = ReadRequest(
+        path="new.md", proposal=first.proposal, expected_sha256=first.content_sha256
+    )
+    assert store.read(request).numbered_content == "1\tnew\n"
+    with pytest.raises(KnowledgeError) as error:
+        store.read(request.model_copy(update={"expected_sha256": "0" * 64}))
+    assert error.value.code == DomainErrorCode.STALE_CONTENT

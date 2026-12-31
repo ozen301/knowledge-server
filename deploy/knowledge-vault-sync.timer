@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep the Knowledge Server vault checkout current
+
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=30s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

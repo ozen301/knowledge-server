@@ -1,17 +1,17 @@
 # HTTP contract
 
-Status: implemented and deployed. This document specifies the protected
-HTTP entry point, `knowledge-server-http`: its configuration, launch modes,
+Status: implementation contract for this checkout. This document specifies
+the protected HTTP entry point, `knowledge-server-http`: its configuration, launch modes,
 request checks, assertion and key rules, and logging.
 `tests/test_http.py` checks it offline. The [design
 decisions](design-decisions.md#why-this-remote-route) explain the route that
-it serves, and the [guide for web clients](use-with-web-clients.md) installs
+it serves, and the [Compose guide](v2/maintenance.md) installs
 and runs it. The [tool contract](tool-contract.md) defines the tools
 themselves.
 
 ## Entry point
 
-The entry point serves the three read tools of the [tool
+The entry point serves the four read tools of the [tool
 contract](tool-contract.md) at `/mcp` over the SDK's Streamable HTTP
 transport, in stateless mode with JSON responses. Their schemas and
 annotations are semantically equal to the stdio server's. When
@@ -44,7 +44,13 @@ explicit TOML file, given by absolute path, of at most 16 KiB. It ignores
 | `public_host` | required | The public MCP hostname, in lowercase, with at least one dot and at most 253 characters, without a scheme or port. |
 | `port` | `8000` | The loopback listener port, 1–65535. |
 | `allowed_origins` | `[]` | Exact `Origin` values: `http` or `https`, a host, and an optional port; no path (not even `/`), query, fragment, credentials, or wildcard. |
+| `model_dir` | none | Absolute path for read-only Granite files. Set together with `cache_dir`. |
+| `cache_dir` | none | Absolute path for the private vector cache for this root. |
 | `vault_remote` | none | The vault remote: an SSH URL, `ssh://<user>@<host>[:<port>]/<path>`, with no password; an HTTPS URL, `https://<host>[:<port>]/<path>`, with no user name or password; or an absolute path. A URL must not have a query or fragment. Setting it serves the proposal tools; it is valid only in `vault` mode. |
+
+The [local embedding rules](tool-contract.md#local-embeddings) apply
+to both launch modes. HTTP ignores the stdio model and cache variables.
+Keep both directories separate from `STATE_DIRECTORY/vault.git`.
 
 `root` follows the [same rules as
 `KNOWLEDGE_ROOT`](tool-contract.md#configuration-and-common-policy). The
@@ -59,10 +65,52 @@ at most one trailing slash. Git selects a credential helper by a normalized
 form of the URL, which other forms would not match. An unknown field or a
 missing or invalid value stops startup with a fixed diagnostic.
 
+### Background cache refresh
+
+When both embedding directories are set, the server runs a
+[cache refresh](tool-contract.md#cache-refresh) at startup and again
+15 minutes after each one ends. Runs never overlap. A failed refresh keeps
+the previous cache, writes no log line and is tried again at the next
+interval. The server answers requests during a refresh. Until the first
+one publishes a cache, ranked search uses BM25. On shutdown, the server
+stops the refresh after the active passage and waits for it to end.
+
+## Compose deployment
+
+Compose runs an image built on the service host and must never pull the
+server image from a registry. A missing image must fail startup. Before
+launch, verify the image's source revision and the non-root checkout owner's
+UID and GID in the resolved Compose configuration. The bundled synthetic
+root is `/sample`. The image check must load the native embedding libraries
+without downloading a model.
+
+The Linux deployment runs one non-root HTTP process with the host
+network and the same loopback gate. The container has a read-only root
+filesystem, no capabilities, no privilege escalation and no Docker socket.
+Mount the configuration directory, whole checkout and pinned models
+read-only. Missing bind sources must fail startup. Only private temporary
+storage and a separate persistent vector cache are writable application
+storage. Recreating the container loses the temporary proposal repository.
+It must start without the remote and retrieve pushed proposals when the
+remote returns. The tunnel connector, `cloudflared`, runs outside this
+Compose project and can serve other services on the host. Keep its token
+outside every application mount. Add no route to the server until handoff.
+
+The host runs one sync job 15 seconds after boot and 30 seconds after
+each completion, with one-second timer accuracy and a two-minute start
+timeout. Require a clean checkout on `main` tracking `origin/main`. Allow
+only fast-forward updates. Reject local-only commits, untracked files, wrong
+branches, failed Git commands and a final mismatch with the fetched upstream
+tip. Untracked files include those that Git ignores, because a pull can
+overwrite them. Never reset local work. Only a verified success updates
+`last-success` in the sync unit's state directory. Failures return nonzero
+and leave the previous timestamp intact. Keep Git output, paths, remote
+URLs and credentials out of sync logs. No request triggers a pull.
+
 ## Launch modes
 
 `mode` has no default, and no other field or environment value selects a
-mode. Both modes serve the three read tools under the same gate, bounds, and
+mode. Both modes serve the four read tools under the same gate, bounds, and
 logging; they differ in the startup check of `root` and in whether the
 proposal tools can be enabled.
 
@@ -73,22 +121,21 @@ proposal tools can be enabled.
 - **`vault`**: the real-vault mode, for the [exposed
   scope](design-decisions.md#exposed-scope). Startup fails with
   `writable-root` if the process can write to the root directory, which stops
-  a launch outside the read-only service unit. Only this mode may serve real
+  a launch with missing filesystem protection. Only this mode may serve real
   notes, only for a scope that the vault owner has authorized, and no
   copy-ready example enables it.
 
 When `vault_remote` is set, the launcher prepares the server's own bare
 repository, `vault.git` in the directory that the `STATE_DIRECTORY`
-environment variable names; the service unit sets it to
-`/var/lib/knowledge-server`. On every start, the launcher runs
+environment variable names. Compose sets it to `/tmp/state` on tmpfs. On every start,
+the launcher runs
 `git init --bare` there, which creates the repository or leaves an existing
 one in place, and copies the commit that the local vault checkout has
 checked out (`HEAD`), with its history, into the repository. Startup fails
 with `vault-remote` if any of these steps fails. Startup does not contact
 the vault remote. Fetches and pushes over SSH use the SSH key
 `/etc/knowledge-server/vault-remote-key` and the host keys in
-`/etc/knowledge-server/known_hosts`, which the [guide for web
-clients](use-with-web-clients.md#vault-remote-over-ssh) installs. When it pushes to a vault
+`/etc/knowledge-server/known_hosts`. When it pushes to a vault
 remote given as a path, the server names the path in Git's `safe.directory`,
 so that Git accepts the repository when another account owns it, as on a
 network share.
@@ -162,11 +209,10 @@ Reasons for the values: a read request is a few KiB, a write request at the
 [write-text limit](tool-contract.md#initial-limits) fits unless the client
 escapes most of its characters, and 1 MiB leaves room for client metadata. A
 body crosses loopback in milliseconds, so 10 seconds still frees a stalled
-request's place. The previous bound of 8 assumed short POST requests, so a
-client holding several long-lived GET streams could leave no room for tool
-calls. Raising the limit to 32 leaves room for tool calls while three clients
-each hold a few streams. Request body memory remains bounded at 1 MiB per
-request, and the gate refuses excess requests immediately without queuing.
+request's place. The SDK answers an authorized GET to `/mcp` with 405, so no
+long-lived event stream holds a place. The limit of 32 leaves room for
+simultaneous tool calls from several clients. Each request body uses at most
+1 MiB. The gate refuses excess requests without queuing.
 
 Every HTTP response that the ASGI application produces, including
 rejections, errors, and 404s, carries `Cache-Control: no-store`, which

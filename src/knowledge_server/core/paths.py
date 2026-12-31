@@ -120,22 +120,22 @@ class PathPolicy:
                 `NOT_A_DIRECTORY` as the contract's error mappings define.
         """
         components, trailing_slash = self.parse(api_path, target)
-        if not components:
-            return ResolvedPath(self.root, "", TargetKind.DIRECTORY)
         # Inspect each component with lstat before descending into it, so a
         # symlink anywhere in the path is rejected instead of followed.
         current = self.root
-        for index, component in enumerate(components):
-            is_final = index == len(components) - 1
+        actual_kind = TargetKind.DIRECTORY
+        for component in components:
+            if actual_kind is not TargetKind.DIRECTORY:
+                raise KnowledgeError(DomainErrorCode.NOT_A_DIRECTORY)
             current = current / component
             mode = self._lstat_mode(current)
             if stat.S_ISLNK(mode) or not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
                 raise KnowledgeError(DomainErrorCode.ACCESS_DENIED)
             self._check_contained(current)
-            if not is_final and not stat.S_ISDIR(mode):
-                raise KnowledgeError(DomainErrorCode.NOT_A_DIRECTORY)
+            actual_kind = (
+                TargetKind.DIRECTORY if stat.S_ISDIR(mode) else TargetKind.FILE
+            )
 
-        actual_kind = TargetKind.DIRECTORY if stat.S_ISDIR(mode) else TargetKind.FILE
         if trailing_slash and actual_kind is not TargetKind.DIRECTORY:
             raise KnowledgeError(DomainErrorCode.NOT_A_DIRECTORY)
         if target is TargetKind.FILE:

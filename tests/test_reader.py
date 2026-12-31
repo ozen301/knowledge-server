@@ -634,3 +634,26 @@ def test_operations_do_not_change_the_vault(policy_vault: Path) -> None:
                 pass
     list_directory(policy, ListRequest())
     assert _snapshot(policy_vault) == before
+
+
+def test_versioned_read_checks_bytes_before_formatting(tmp_path: Path) -> None:
+    """Identical decoded lines can belong to different source versions."""
+    path = _write(tmp_path, "version.md", b"abc\r\n")
+    policy = PathPolicy(tmp_path)
+    request = ReadRequest(
+        path=path.name, expected_sha256=hashlib.sha256(path.read_bytes()).hexdigest()
+    )
+    assert read_note(policy, request).numbered_content == "1\tabc\n"
+    path.write_bytes(b"abc\n")
+    for start in (1, 2):
+        changed = request.model_copy(update={"start_line": start})
+        with pytest.raises(KnowledgeError) as error:
+            read_note(policy, changed)
+        assert error.value.code == DomainErrorCode.STALE_CONTENT
+        assert (
+            error.value.message == KnowledgeError(DomainErrorCode.STALE_CONTENT).message
+        )
+    path.write_bytes(b"\x00")
+    assert _error_code(read_note, policy, request) == DomainErrorCode.INVALID_ENCODING
+    path.unlink()
+    assert _error_code(read_note, policy, request) == DomainErrorCode.NOT_FOUND

@@ -1,0 +1,87 @@
+#!/bin/sh
+# Use a fresh Compose project with invented data and no external network.
+set -eu
+cd "$(dirname "$0")"
+export SERVER_IMAGE=${1:?Supply a locally built image}
+SERVER_UID=$(id -u)
+SERVER_GID=$(id -g)
+export SERVER_UID SERVER_GID
+test "$SERVER_UID" -ne 0 || { echo "Run as a non-root Docker operator" >&2; exit 1; }
+work=$(mktemp -d)
+project="check-$(basename "$work" | tr '[:upper:]' '[:lower:]' | tr -d .)"
+compose() {
+    docker compose --env-file /dev/null -p "$project" \
+        -f compose.yaml -f "$work/test.yaml" "$@"
+}
+cleanup() {
+    if [ "$?" -ne 0 ]; then
+        compose logs --no-color server >&2 || :
+    fi
+    compose down -v
+    rm -rf "$work"
+}
+mkdir "$work/config" "$work/vault" "$work/models"
+cp config.example.toml "$work/config/config.toml"
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+git init -q -b main "$work/vault"
+echo "Invented note" > "$work/vault/note.md"
+git -C "$work/vault" add note.md
+git -C "$work/vault" -c user.name=Example -c user.email=example@example.invalid commit -qm "Sample"
+cat > "$work/test.yaml" <<YAML
+services:
+  server:
+    network_mode: none
+    restart: "no"
+    logging:
+      driver: json-file
+    volumes:
+      - $work/config:/etc/knowledge-server:ro
+      - $work/vault:/srv/knowledge-vault:ro
+      - $work/models:/opt/knowledge-server-models:ro
+YAML
+trap cleanup EXIT
+grep -qx 'root = "/sample"' "$work/config/config.toml"
+check_gate() {
+    compose exec -T server python - <<'PY'
+import http.client
+import time
+
+for _ in range(30):
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", 8000, timeout=2)
+        conn.request("GET", "/mcp")
+        response = conn.getresponse()
+        assert response.status == 401 and response.getheader("Cache-Control") == "no-store"
+        break
+    except ConnectionRefusedError:
+        time.sleep(0.5)
+else:
+    raise SystemExit("Synthetic listener did not start")
+PY
+}
+
+compose up -d --pull never
+check_gate
+compose exec -T -e ORT_DISABLE_TELEMETRY=1 server python -c 'import numpy, onnxruntime, tokenizers'
+compose exec -T server sh -ec '
+    test "$(id -u)" != 0
+    test ! -w /srv/knowledge-vault
+    test ! -w /etc/knowledge-server
+    test ! -w /opt/knowledge-server-models
+    test ! -w /app
+    test ! -e /var/run/docker.sock
+    grep -Eq "^CapEff:[[:space:]]+0+$" /proc/self/status
+    grep -Eq "^NoNewPrivs:[[:space:]]+1$" /proc/self/status
+    mkdir -m 700 /cache/vectors
+    touch /tmp/marker
+    rg --version
+'
+sed -i 's/^mode = "synthetic"/mode = "vault"/;s|^root = "/sample"|root = "/srv/knowledge-vault"|' "$work/config/config.toml"
+echo 'vault_remote = "https://git.example.org/owner/vault.git"' >> "$work/config/config.toml"
+compose up -d --force-recreate --pull never
+check_gate
+compose exec -T server sh -ec '
+    test -d /cache/vectors
+    test ! -e /tmp/marker
+    git -C "$STATE_DIRECTORY/vault.git" show refs/knowledge/checkout:note.md | grep -qx "Invented note"
+'

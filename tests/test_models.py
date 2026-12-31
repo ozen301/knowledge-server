@@ -7,11 +7,12 @@ from knowledge_server.core.models import (
     ListEntry,
     ListRequest,
     ListResult,
+    LiteralSearchRequest,
+    LiteralSearchResult,
+    PassageSearchRequest,
     ReadRequest,
     ReadResult,
     SearchMatch,
-    SearchRequest,
-    SearchResult,
 )
 
 
@@ -19,12 +20,12 @@ from knowledge_server.core.models import (
 def test_search_result_limit_is_a_strict_bounded_integer(value: object) -> None:
     """Search limits reject coercion and values outside the contract bounds."""
     with pytest.raises(ValidationError):
-        SearchRequest(queries=["needle"], max_results=value)  # type: ignore[arg-type]
+        LiteralSearchRequest(queries=["needle"], max_results=value)  # type: ignore[arg-type]
 
 
 def test_requests_apply_contract_defaults() -> None:
     """Future tool wrappers can use the shared request defaults unchanged."""
-    assert SearchRequest(queries=["needle"]).model_dump() == {
+    assert LiteralSearchRequest(queries=["needle"]).model_dump() == {
         "queries": ["needle"],
         "path": "",
         "max_results": 20,
@@ -35,22 +36,23 @@ def test_requests_apply_contract_defaults() -> None:
         "path": "Notes/a.md",
         "start_line": 1,
         "end_line": None,
+        "expected_sha256": None,
     }
 
 
 def test_request_boundaries_are_accepted_without_coercion() -> None:
     """Every numeric request field accepts its exact documented boundaries."""
-    assert SearchRequest(queries=[" preserved spaces "], max_results=1).queries == [
-        " preserved spaces "
-    ]
+    assert LiteralSearchRequest(
+        queries=[" preserved spaces "], max_results=1
+    ).queries == [" preserved spaces "]
     assert (
-        SearchRequest(
+        LiteralSearchRequest(
             queries=["needle"], max_results=50, case_sensitive=True
         ).max_results
         == 50
     )
-    assert SearchRequest(queries=["x" * 512]).queries == ["x" * 512]
-    assert SearchRequest(queries=["a", "b", "c", "d", "a"]).queries == [
+    assert LiteralSearchRequest(queries=["x" * 512]).queries == ["x" * 512]
+    assert LiteralSearchRequest(queries=["a", "b", "c", "d", "a"]).queries == [
         "a",
         "b",
         "c",
@@ -65,10 +67,10 @@ def test_request_boundaries_are_accepted_without_coercion() -> None:
 @pytest.mark.parametrize(
     ("model", "arguments"),
     [
-        (SearchRequest, {"queries": ["x" * 513]}),
-        (SearchRequest, {"queries": ["needle", "x" * 513]}),
-        (SearchRequest, {"queries": []}),
-        (SearchRequest, {"queries": ["a", "b", "c", "d", "e", "f"]}),
+        (LiteralSearchRequest, {"queries": ["x" * 513]}),
+        (LiteralSearchRequest, {"queries": ["needle", "x" * 513]}),
+        (LiteralSearchRequest, {"queries": []}),
+        (LiteralSearchRequest, {"queries": ["a", "b", "c", "d", "e", "f"]}),
         (ReadRequest, {"path": "a.md", "start_line": 1, "end_line": 201}),
         (ListRequest, {"limit": 0}),
         (ListRequest, {"limit": 201}),
@@ -76,7 +78,8 @@ def test_request_boundaries_are_accepted_without_coercion() -> None:
     ],
 )
 def test_request_limit_boundaries_reject_values_beyond_the_contract(
-    model: type[SearchRequest | ReadRequest | ListRequest], arguments: dict[str, object]
+    model: type[LiteralSearchRequest | ReadRequest | ListRequest],
+    arguments: dict[str, object],
 ) -> None:
     """Contract maxima and minima reject requests just beyond their boundaries."""
     with pytest.raises(ValidationError):
@@ -86,23 +89,23 @@ def test_request_limit_boundaries_reject_values_beyond_the_contract(
 @pytest.mark.parametrize(
     ("model", "arguments"),
     [
-        (SearchRequest, {"queries": ["needle"], "case_sensitive": 1}),
-        (SearchRequest, {"queries": "needle"}),
-        (SearchRequest, {"queries": ("needle",)}),
-        (SearchRequest, {"queries": ["needle", 1]}),
-        (SearchRequest, {"query": "needle"}),
-        (SearchRequest, {"queries": ["needle"], "mode": "literal"}),
+        (LiteralSearchRequest, {"queries": ["needle"], "case_sensitive": 1}),
+        (LiteralSearchRequest, {"queries": "needle"}),
+        (LiteralSearchRequest, {"queries": ("needle",)}),
+        (LiteralSearchRequest, {"queries": ["needle", 1]}),
+        (LiteralSearchRequest, {"query": "needle"}),
+        (LiteralSearchRequest, {"queries": ["needle"], "mode": "literal"}),
         (ReadRequest, {"path": "a.md", "start_line": True}),
         (ReadRequest, {"path": "a.md", "end_line": "2"}),
         (ListRequest, {"offset": False}),
         (ListRequest, {"limit": "1"}),
-        (SearchRequest, {"queries": ["needle"], "root": "/outside"}),
+        (LiteralSearchRequest, {"queries": ["needle"], "root": "/outside"}),
         (ReadRequest, {"path": "a.md", "root": "/outside"}),
         (ListRequest, {"root": "/outside"}),
     ],
 )
 def test_requests_reject_coercion_and_root_overrides(
-    model: type[SearchRequest | ReadRequest | ListRequest],
+    model: type[LiteralSearchRequest | ReadRequest | ListRequest],
     arguments: dict[str, object],
 ) -> None:
     """Tool arguments cannot coerce values or override configured configuration."""
@@ -114,7 +117,7 @@ def test_requests_reject_coercion_and_root_overrides(
 def test_search_query_must_be_a_bounded_single_literal_line(query: str) -> None:
     """Every query is checked, wherever it appears in the list."""
     with pytest.raises(ValidationError):
-        SearchRequest(queries=["needle", query])
+        LiteralSearchRequest(queries=["needle", query])
 
 
 @pytest.mark.parametrize(
@@ -130,7 +133,7 @@ def test_read_ranges_follow_the_shared_limits(
 
 def test_result_models_reuse_the_contract_shapes() -> None:
     """All future tools have object-shaped typed results ready for the adapter."""
-    assert SearchResult().model_dump() == {
+    assert LiteralSearchResult().model_dump() == {
         "matches": [],
         "truncated": False,
         "skipped": {"too_large": 0, "invalid_text": 0, "unreadable": 0},
@@ -140,7 +143,7 @@ def test_result_models_reuse_the_contract_shapes() -> None:
 def test_all_result_models_have_json_schema_and_round_trip() -> None:
     """Future adapters can publish each output model as structured JSON."""
     results = [
-        SearchResult(
+        LiteralSearchResult(
             matches=[
                 SearchMatch(path="a.md", line=1, snippet="a", snippet_truncated=False)
             ]
@@ -165,3 +168,26 @@ def test_all_result_models_have_json_schema_and_round_trip() -> None:
         model_type = type(result)
         assert model_type.model_json_schema()["type"] == "object"
         assert model_type.model_validate_json(result.model_dump_json()) == result
+
+
+@pytest.mark.parametrize("value", ["a" * 63, "0" * 65, "A" * 64, "g" * 64, 1, True])
+def test_read_version_format(value: object) -> None:
+    """Only lowercase SHA-256 strings are valid version checks."""
+    with pytest.raises(ValidationError):
+        ReadRequest.model_validate({"path": "note.md", "expected_sha256": value})
+
+
+def test_search_requests_are_independent() -> None:
+    """Each search request defines its own tool-specific arguments."""
+    assert not issubclass(LiteralSearchRequest, PassageSearchRequest)
+    assert not issubclass(PassageSearchRequest, LiteralSearchRequest)
+
+
+def test_ranked_arguments() -> None:
+    """Ranked search shares query limits and rejects literal-only options."""
+    assert PassageSearchRequest(queries=["a"] * 5).path == ""
+    for queries in ([], ["a"] * 6, ["a" * 513], [" "], ["a\nb"], ["a\0"]):
+        with pytest.raises(ValidationError):
+            PassageSearchRequest(queries=queries)
+    with pytest.raises(ValidationError):
+        PassageSearchRequest.model_validate({"queries": ["a"], "max_results": 4})

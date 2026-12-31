@@ -75,7 +75,13 @@ class LoadedText:
 
 
 def load_note(
-    policy: PathPolicy, resolved: ResolvedPath, limits: Limits = DEFAULT_LIMITS
+    policy: PathPolicy,
+    resolved: ResolvedPath,
+    limits: Limits = DEFAULT_LIMITS,
+    *,
+    byte_budget: int | None = None,
+    checkpoint: Callable[[], None] | None = None,
+    on_read: Callable[[int], None] | None = None,
 ) -> LoadedNote:
     """Load a checked note, reading at most the file-size limit plus one byte.
 
@@ -87,6 +93,9 @@ def load_note(
         policy: The policy that checked `resolved`.
         resolved: A file path returned by `policy.resolve`.
         limits: Limits that set the largest readable file.
+        byte_budget: Remaining search bytes, if loading for search.
+        checkpoint: Check for cancellation or deadline before each read.
+        on_read: Charge each chunk immediately, including any sentinel byte.
 
     Returns:
         The note's metadata and, when readable, its lines and hash.
@@ -94,9 +103,10 @@ def load_note(
     Raises:
         KnowledgeError: `NOT_FOUND` if the file disappeared, `NOT_A_FILE` if
             it was replaced by a directory, or `ACCESS_DENIED` if it cannot be
-            opened or read or is no longer a regular file.
+            opened or read or is no longer a regular file. A search that
+            exceeds its byte budget raises `SEARCH_LIMIT_EXCEEDED`.
     """
-    status, raw = _load_raw(policy, resolved, limits.max_file_bytes + 1)
+    status, raw = _load_raw(policy, resolved, limits, byte_budget, checkpoint, on_read)
     size_bytes = status.st_size
     modified_at = datetime.fromtimestamp(status.st_mtime, UTC)
     if len(raw) > limits.max_file_bytes:
@@ -141,10 +151,7 @@ def load_note_text(
         KnowledgeError: `SEARCH_LIMIT_EXCEEDED` if the note has more than
             `byte_budget` bytes, or the codes `load_note` raises.
     """
-    max_bytes = min(limits.max_file_bytes, byte_budget) + 1
-    _, raw = _load_raw(policy, resolved, max_bytes, checkpoint, on_read)
-    if len(raw) > byte_budget:
-        raise KnowledgeError(DomainErrorCode.SEARCH_LIMIT_EXCEEDED)
+    _, raw = _load_raw(policy, resolved, limits, byte_budget, checkpoint, on_read)
     if len(raw) > limits.max_file_bytes:
         return LoadedText(None, "too_large")
     text = _decode_text(raw)
@@ -193,6 +200,7 @@ def read_note(
     Raises:
         KnowledgeError: `INVALID_ARGUMENT` if the range is longer than
             `limits.max_read_lines`; `FILE_TOO_LARGE`; `INVALID_ENCODING`;
+            `STALE_CONTENT` for a version mismatch;
             `LINE_TOO_LONG` if the first requested line alone exceeds the
             content limit; or any code from the path checks and loading.
     """
@@ -239,12 +247,18 @@ def format_read(
         Numbered content, range metadata, and the supplied raw-byte hash.
 
     Raises:
-        KnowledgeError: `INVALID_ARGUMENT` for a range beyond the limit or
+        KnowledgeError: `STALE_CONTENT` if the requested version changed,
+            `INVALID_ARGUMENT` for a range beyond the limit or
             `LINE_TOO_LONG` when the first line exceeds the content limit.
     """
     start = request.start_line
     requested_end = read_end(request, limits)
 
+    if (
+        request.expected_sha256 is not None
+        and request.expected_sha256 != content_sha256
+    ):
+        raise KnowledgeError(DomainErrorCode.STALE_CONTENT)
     total_lines = len(lines)
     if start > total_lines:
         return ReadResult(
@@ -332,11 +346,15 @@ def list_directory(
 def _load_raw(
     policy: PathPolicy,
     resolved: ResolvedPath,
-    max_bytes: int,
-    checkpoint: Callable[[], None] | None = None,
-    on_read: Callable[[int], None] | None = None,
+    limits: Limits,
+    byte_budget: int | None,
+    checkpoint: Callable[[], None] | None,
+    on_read: Callable[[int], None] | None,
 ) -> tuple[os.stat_result, bytes]:
-    """Open a checked regular file and read at most `max_bytes` from it."""
+    """Read one byte past the smaller of the file and search limits."""
+    max_bytes = limits.max_file_bytes
+    if byte_budget is not None:
+        max_bytes = min(max_bytes, byte_budget)
     fd = _open_below_root(policy.root, resolved.relative_path)
     try:
         status = os.fstat(fd)
@@ -344,7 +362,9 @@ def _load_raw(
             raise KnowledgeError(DomainErrorCode.NOT_A_FILE)
         if not stat.S_ISREG(status.st_mode):
             raise KnowledgeError(DomainErrorCode.ACCESS_DENIED)
-        raw = _read_bounded(fd, max_bytes, checkpoint, on_read)
+        raw = _read_bounded(fd, max_bytes + 1, checkpoint, on_read)
+        if byte_budget is not None and len(raw) > byte_budget:
+            raise KnowledgeError(DomainErrorCode.SEARCH_LIMIT_EXCEEDED)
     except OSError:
         raise KnowledgeError(DomainErrorCode.ACCESS_DENIED) from None
     finally:

@@ -24,7 +24,6 @@ returns.
 import asyncio
 import bisect
 import json
-import os
 import threading
 import time
 import unicodedata
@@ -36,13 +35,14 @@ from knowledge_server.core.limits import DEFAULT_LIMITS, Limits
 from knowledge_server.core.models import (
     DomainErrorCode,
     KnowledgeError,
+    LiteralSearchRequest,
+    LiteralSearchResult,
     SearchMatch,
-    SearchRequest,
-    SearchResult,
     SearchSkipped,
 )
 from knowledge_server.core.paths import PathPolicy, ResolvedPath, TargetKind
 from knowledge_server.core.reader import load_note_text
+from knowledge_server.core.search_sources import SearchBudget
 
 # ripgrep needs no environment variables. An empty environment keeps
 # RIPGREP_CONFIG_PATH and similar settings from reaching it, in addition to
@@ -90,13 +90,13 @@ class _Corpus:
     )
 
 
-async def search_notes(
+async def search_literal(
     policy: PathPolicy,
-    request: SearchRequest,
+    request: LiteralSearchRequest,
     limits: Limits = DEFAULT_LIMITS,
     *,
     ripgrep: str,
-) -> SearchResult:
+) -> LiteralSearchResult:
     """Find the lines of visible notes that contain any of the literal queries.
 
     A directory target is searched recursively. Notes that cannot be searched
@@ -144,7 +144,7 @@ async def search_notes(
 
     matches = [_to_match(record, corpus, limits) for record in records]
     skipped = SearchSkipped(**corpus.skipped)
-    return SearchResult(
+    return LiteralSearchResult(
         matches=matches[: request.max_results],
         truncated=len(matches) > request.max_results,
         skipped=skipped,
@@ -169,16 +169,7 @@ def _load_corpus(
         if time.monotonic() >= deadline:
             raise KnowledgeError(DomainErrorCode.SEARCH_LIMIT_EXCEEDED)
 
-    # Every chunk read counts, including chunks from notes that fail to read
-    # later or are skipped.
-    used = 0
-
-    def charge(size: int) -> None:
-        nonlocal used
-        used += size
-        if used > limits.max_search_source_bytes:
-            raise KnowledgeError(DomainErrorCode.SEARCH_LIMIT_EXCEEDED)
-
+    budget = SearchBudget(limits, checkpoint)
     corpus = _Corpus()
     target = policy.resolve(api_path, TargetKind.EITHER)
     if target.kind is TargetKind.FILE:
@@ -186,9 +177,9 @@ def _load_corpus(
             policy,
             target,
             limits,
-            byte_budget=limits.max_search_source_bytes,
+            byte_budget=budget.remaining_bytes,
             checkpoint=checkpoint,
-            on_read=charge,
+            on_read=budget.charge,
         )
         if loaded.unreadable_reason == "too_large":
             raise KnowledgeError(DomainErrorCode.FILE_TOO_LARGE)
@@ -197,7 +188,10 @@ def _load_corpus(
         _append_note(corpus, target.relative_path, loaded.text)
         return corpus
 
-    for relative_path in _discover(policy, target, limits, checkpoint, corpus):
+    unreadable: list[str] = []
+    paths = budget.discover(policy, target, unreadable)
+    corpus.skipped["unreadable"] += len(unreadable)
+    for relative_path in paths:
         checkpoint()
         resolved = ResolvedPath(
             policy.root / relative_path, relative_path, TargetKind.FILE
@@ -207,9 +201,9 @@ def _load_corpus(
                 policy,
                 resolved,
                 limits,
-                byte_budget=limits.max_search_source_bytes - used,
+                byte_budget=budget.remaining_bytes,
                 checkpoint=checkpoint,
-                on_read=charge,
+                on_read=budget.charge,
             )
         except KnowledgeError as error:
             if error.code not in {
@@ -225,48 +219,6 @@ def _load_corpus(
         elif loaded.text is not None:
             _append_note(corpus, relative_path, loaded.text)
     return corpus
-
-
-def _discover(
-    policy: PathPolicy,
-    directory: ResolvedPath,
-    limits: Limits,
-    checkpoint: Callable[[], None],
-    corpus: _Corpus,
-) -> list[str]:
-    """Return the visible notes below a directory, sorted by path.
-
-    Every scanned entry counts toward the entry budget, including hidden and
-    rejected ones, but rejected directories are not entered. A subdirectory
-    that cannot be scanned counts as one unreadable item.
-    """
-    notes: list[str] = []
-    pending = [directory.relative_path]
-    inspected = 0
-    while pending:
-        parent = pending.pop()
-        try:
-            with os.scandir(policy.root / parent if parent else policy.root) as scan:
-                for entry in scan:
-                    inspected += 1
-                    if inspected > limits.max_search_entries:
-                        raise KnowledgeError(DomainErrorCode.SEARCH_LIMIT_EXCEEDED)
-                    checkpoint()
-                    child = policy.visible_child(parent, entry.name)
-                    if child is None:
-                        continue
-                    if child.kind is TargetKind.DIRECTORY:
-                        pending.append(child.relative_path)
-                    else:
-                        notes.append(child.relative_path)
-        except OSError as error:
-            if parent != directory.relative_path:
-                corpus.skipped["unreadable"] += 1
-            elif isinstance(error, FileNotFoundError):
-                raise KnowledgeError(DomainErrorCode.NOT_FOUND) from None
-            else:
-                raise KnowledgeError(DomainErrorCode.ACCESS_DENIED) from None
-    return sorted(notes)
 
 
 def _append_note(corpus: _Corpus, relative_path: str, text: str) -> None:
@@ -293,7 +245,7 @@ def _append_note(corpus: _Corpus, relative_path: str, text: str) -> None:
 
 
 async def _run_ripgrep(
-    ripgrep: str, request: SearchRequest, corpus: _Corpus, limits: Limits
+    ripgrep: str, request: LiteralSearchRequest, corpus: _Corpus, limits: Limits
 ) -> list[dict[str, Any]]:
     """Run ripgrep on the corpus and return its match records.
 

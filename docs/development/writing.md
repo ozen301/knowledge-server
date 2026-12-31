@@ -24,8 +24,11 @@ useful reference for procedures and warnings.
 
 Choose one primary document for each topic based on what readers need.
 Summarize the point elsewhere and link to that document. Describe the
-resulting behavior or design. Include history or comparisons only when they
-explain a decision or help the reader.
+behavior of the current version. Include history or alternatives only
+when they explain a consequential decision. For example, list the tool
+names a host needs in its allowlist. Omit retired names and rename
+instructions. Keep migration steps only while someone needs to act on
+them.
 
 - The [contracts](../../README.md#specifications) specify exact behavior.
 - The [architecture overview](../architecture.md) describes the components and
@@ -81,9 +84,11 @@ docstrings. Ruff checks their format.
 
 ## Review the finished text
 
-Review the diff for relevance, placement, and duplication. Delete obsolete
-plans and incidental trial history. Preserve active requirements, open
-decisions, operational caveats, and evidence needed to assess a result.
+Review the diff for relevance, placement, and duplication. Remove completed
+tasks, obsolete instructions and incidental trial history. Delete text
+that has lost its purpose instead of moving it to an archive or appendix.
+Preserve active requirements, rationale, limitations, unresolved questions
+and evidence needed to assess a result.
 
 Reread the changed text as a developer new to the project. Check that terms
 are introduced before use, sentences connect logically, and parallel items

@@ -3,15 +3,16 @@
 # service account. docs/http-contract.md#launch-configuration defines each
 # field.
 mode = "synthetic"
-root = "/absolute/path/to/invented-notes"
+root = "/sample"
 team_domain = "example.cloudflareaccess.com"
 audience = "<application-aud>"
 owner_subject = "<verified-owner-sub>"
 public_host = "mcp.example.com"
 port = 8000
 allowed_origins = []
-# To enable write proposals in vault mode, add the vault remote's SSH or HTTPS
-# URL or, for a vault remote on a mounted share, its absolute path:
-# vault_remote = "ssh://<nas-user>@<nas-host>/<path-to-vault-remote>"
+# To rank by meaning as well as by keywords, set both directories as
+# docs/local-embeddings.md describes:
+# model_dir = "/opt/knowledge-server-models"
+# cache_dir = "/cache/vectors"
+# To enable proposals in vault mode, use the checkout's HTTPS origin.
 # vault_remote = "https://<git-host>/<path-to-vault-remote>"
-# vault_remote = "/absolute/path/to/vault-remote.git"

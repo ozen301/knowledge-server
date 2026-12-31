@@ -65,7 +65,7 @@ default value, optional access to required data, a catch-all handler, or
 an early return that signals success.
 
 Expected failures need a result the caller can understand. For example,
-a [search](../tool-contract.md#knowledge_search) can succeed with no matches.
+a [search](../tool-contract.md#knowledge_search_literal) can succeed with no matches.
 If ripgrep fails, the caller must receive an error. Returning an empty result
 would hide the failure.
 

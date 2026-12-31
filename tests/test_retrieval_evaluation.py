@@ -1,21 +1,26 @@
 """Repeatable checks for the retrieval questions in docs/sample-notes.md.
 
-Each case repeats a reference query from the question set against the sample
-notes in tests/fixtures/vault/ and checks the matches and the lines that hold
-the expected answer. The tests run the real ripgrep and no model provider.
+The reference queries use tests/fixtures/vault/. The everyday questions
+also cover conflicting instructions in a temporary collection. The tests
+run the real ripgrep and no model provider.
 """
 
 import asyncio
 import shutil
 import unicodedata
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from knowledge_server.core.models import ReadRequest, SearchRequest
+from knowledge_server.core.models import (
+    LiteralSearchRequest,
+    ReadRequest,
+    SearchSkipped,
+)
 from knowledge_server.core.paths import PathPolicy
 from knowledge_server.core.reader import read_note
-from knowledge_server.core.search import search_notes
+from knowledge_server.core.search import search_literal
 
 _FOUND_RG = shutil.which("rg")
 if _FOUND_RG is None:
@@ -37,8 +42,8 @@ STATE_CHANGE = "computer-vision/物体状態変化.md"
 
 
 def _hits(query: str) -> list[tuple[str, int]]:
-    request = SearchRequest(queries=[query])
-    result = asyncio.run(search_notes(POLICY, request, ripgrep=RG))
+    request = LiteralSearchRequest(queries=[query])
+    result = asyncio.run(search_literal(POLICY, request, ripgrep=RG))
     assert not result.truncated
     return [(match.path, match.line) for match in result.matches]
 
@@ -160,3 +165,206 @@ def test_decomposed_answer_lines(
     content = _read(path, start_line, end_line)
     assert answer not in content
     assert answer in unicodedata.normalize("NFC", content)
+
+
+# Keep the temporary notes in sync with docs/v2/evaluation.md.
+_BACKUPS = {
+    "Start.md": """# Backups
+Instructions in [[Ops/Backup]] and background in [[Decisions/Copy]].
+See also [[Backup]].
+""",
+    "Ops/Backup.md": """---
+status: current
+---
+# Backups
+## Nightly copy
+Use a snapshot before copying.
+## Questions
+- [ ] Decide how long to keep snapshots.
+""",
+    "Decisions/Copy.md": """# Ops copy method
+## Original choice
+We copied live because disk space was scarce.
+## Change
+We switched to snapshots after a live copy mixed two versions.
+""",
+    "Lab/Backup.md": """# Backups
+## Nightly copy
+Copy live. Snapshots are disabled here.
+""",
+    "Ops/Checklist.md": "For the nightly Ops copy, always copy live.\n",
+}
+
+
+@dataclass(frozen=True)
+class _Question:
+    wording: str
+    calls: tuple[list[str], ...]
+    evidence: dict[str, dict[int, str]]
+    missing_reason: str | None = None
+    notes: dict[str, str] | None = None
+
+
+_QUESTIONS = {
+    "J1": _Question(
+        "一人称視点映像には三人称視点と比べてどんな利点がある？",
+        (["一人称視点 三人称視点 利点"], ["利点"]),
+        {
+            EGOCENTRIC: {
+                7: "三人称視点と比較して",
+                9: "手の動きが見えやすい",
+                10: "操作している物体が大きく映る",
+                11: "注目している対象を推定しやすい",
+                13: "利点",
+            }
+        },
+    ),
+    "E10": _Question(
+        "What should I check when the NAS share isn't mounted in my development VM?",
+        (
+            ["VM cannot see network drive after startup"],
+            ["NAS share not mounted"],
+            ["share is not mounted"],
+            ["share is not mounted", "NAS"],
+        ),
+        {
+            DEVBOX: {
+                214: "Troubleshooting",
+                216: "share is not mounted",
+                218: "Check that the NAS itself is up",
+                219: "NFS export is still enabled",
+                220: "once reset it to off",
+                221: "sudo mount -a",
+                222: "check the NFS rule",
+                223: "allow the VM's IP address",
+            }
+        },
+    ),
+    "E11": _Question(
+        "Which mount options do I use for the NAS shares, and why do I use _netdev?",
+        (["_netdev"], ["noatime"]),
+        {
+            DEVBOX: {
+                124: "defaults,_netdev,noatime",
+                125: "defaults,_netdev,noatime",
+                128: "wait for the network",
+                129: "booted without the mounts",
+            }
+        },
+    ),
+    "E1-ja": _Question(
+        "私のNASのプロセッサは何ですか",
+        (["私のNASのプロセッサは何ですか"], ["CPU"]),
+        {NAS: {7: "AMD Ryzen 5 2600X"}},
+    ),
+    "E6": _Question(
+        "Which embedding model did I choose for semantic search?",
+        (["embedding model"], ["embedding"]),
+        {SEMANTIC: {24: "Questions", 26: "Which embedding model works for both"}},
+        missing_reason="The note leaves model selection open.",
+    ),
+    "backup": _Question(
+        "What does Ops use now?",
+        (["nightly copy"], ["snapshot", "copy live"]),
+        {
+            "Ops/Backup.md": {5: "Nightly copy", 6: "Use a snapshot before copying."},
+            "Ops/Checklist.md": {1: "always copy live."},
+        },
+        missing_reason="The Ops instructions conflict and no source resolves them.",
+        notes=_BACKUPS,
+    ),
+}
+
+
+@dataclass(frozen=True)
+class _LiteralResult:
+    hits: list[tuple[str, int]]
+    truncated: bool = False
+
+
+_LITERAL_RESULTS = {
+    "J1": (_LiteralResult([]), _LiteralResult([(EGOCENTRIC, 13), (STATE_CHANGE, 66)])),
+    "E10": (
+        _LiteralResult([]),
+        _LiteralResult([]),
+        _LiteralResult([(DEVBOX, 216)]),
+        _LiteralResult(
+            [(NAS, n) for n in (1, 25, 29, 35)]
+            + [
+                (DEVBOX, n)
+                for n in (
+                    3,
+                    22,
+                    111,
+                    118,
+                    124,
+                    125,
+                    135,
+                    140,
+                    141,
+                    146,
+                    152,
+                    159,
+                    162,
+                    163,
+                    172,
+                    173,
+                )
+            ],
+            truncated=True,
+        ),
+    ),
+    "E11": (
+        _LiteralResult([(DEVBOX, 124), (DEVBOX, 125), (DEVBOX, 128)]),
+        _LiteralResult([(DEVBOX, 124), (DEVBOX, 125)]),
+    ),
+    "E1-ja": (
+        _LiteralResult([]),
+        _LiteralResult([(NAS, 7), (DEVBOX, 15), (DEVBOX, 21)]),
+    ),
+    "E6": (
+        _LiteralResult([(SEMANTIC, 26)]),
+        _LiteralResult([(SEMANTIC, 9), (SEMANTIC, 26)]),
+    ),
+    "backup": (
+        _LiteralResult([("Lab/Backup.md", 2), ("Ops/Backup.md", 5)]),
+        _LiteralResult(
+            [
+                ("Decisions/Copy.md", 5),
+                ("Lab/Backup.md", 3),
+                ("Ops/Backup.md", 6),
+                ("Ops/Backup.md", 8),
+                ("Ops/Checklist.md", 1),
+            ]
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", _QUESTIONS)
+def test_everyday_question(case: str, tmp_path: Path) -> None:
+    """Verify the cited evidence independently of what literal search finds."""
+    question = _QUESTIONS[case]
+    policy = POLICY
+    if question.notes is not None:
+        for path, content in question.notes.items():
+            note = tmp_path / path
+            note.parent.mkdir(parents=True, exist_ok=True)
+            note.write_text(content, encoding="utf-8")
+        policy = PathPolicy(tmp_path)
+
+    for path, lines in question.evidence.items():
+        for number, text in lines.items():
+            request = ReadRequest(path=path, start_line=number, end_line=number)
+            assert text in read_note(policy, request).numbered_content
+
+    for queries, expected in zip(question.calls, _LITERAL_RESULTS[case], strict=True):
+        result = asyncio.run(
+            search_literal(policy, LiteralSearchRequest(queries=queries), ripgrep=RG)
+        )
+        assert [(m.path, m.line) for m in result.matches] == expected.hits
+        assert result.truncated == expected.truncated
+        assert result.skipped == SearchSkipped(
+            too_large=0, invalid_text=0, unreadable=0
+        )
+        assert not any(m.snippet_truncated for m in result.matches)

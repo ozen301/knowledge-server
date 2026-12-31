@@ -9,8 +9,9 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -20,12 +21,17 @@ import httpx2
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from fake_granite import FakeGranite, fake_embeddings
 from jwt.algorithms import ECAlgorithm, RSAAlgorithm
 from mcp import Client
 from mcp_types import CallToolResult, TextContent, Tool
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from knowledge_server.adapter.http import HTTPApplication, create_http_app
+from knowledge_server.adapter.http import (
+    HTTPApplication,
+    create_http_app,
+    refresh_in_background,
+)
 from knowledge_server.adapter.http_auth import (
     AssertionVerifier,
     CachedKeys,
@@ -36,7 +42,10 @@ from knowledge_server.adapter.http_logging import configure_http_logging
 from knowledge_server.adapter.server import create_server
 from knowledge_server.adapter.synthetic import verify_synthetic_root
 from knowledge_server.config import ConfigurationError
+from knowledge_server.core.embedding_inputs import EmbeddingError
+from knowledge_server.core.inference import InferenceWorker
 from knowledge_server.core.paths import PathPolicy
+from knowledge_server.core.vector_cache import CACHE_FILENAME, LocalEmbeddings
 
 type ProposalVault = tuple[Path, Path, Path, Callable[..., bytes]]
 
@@ -554,7 +563,7 @@ def test_allowed_hosts(
 
 
 @asynccontextmanager
-async def _lifespan(app: ASGIApp) -> AsyncIterator[None]:
+async def _lifespan(app: ASGIApp) -> AsyncGenerator[None]:
     """Run an application's lifespan startup and shutdown around the body.
 
     This drives the same messages as Uvicorn. Each event fails if the
@@ -644,27 +653,43 @@ def test_http_stdio_schemas_and_results(
     http_logs: io.StringIO,
     host: str,
 ) -> None:
-    """Stateless HTTP initializes and serves the same three schemas and results.
+    """Stateless HTTP initializes and serves the same four schemas and results.
 
     The application runs inside its lifespan, and a public Host in any letter
     case passes both the gate's and the SDK's Host checks.
     """
     root = tmp_path / "vault"
     root.mkdir()
-    (root / "note.md").write_text(f"# Note\n{SENTINEL}\n", encoding="utf-8")
+    for name in ["note", *(f"sample-{index}" for index in range(5))]:
+        (root / f"{name}.md").write_text(f"# Note\n{SENTINEL}\n", encoding="utf-8")
+    (root / "invalid.md").write_bytes(b"\xff")
     policy = PathPolicy(root)
 
     async def fetch(url: str) -> dict[str, Any]:
         return {"keys": [_jwk(signing_keys[0])]}
 
-    calls = [
-        ("knowledge_search", {"queries": [SENTINEL]}),
-        ("knowledge_read", {"path": "note.md"}),
-        ("knowledge_list", {}),
-        ("knowledge_read", {"path": "../outside.md"}),
-        ("knowledge_read", {"path": "note.md", "start_line": "1"}),
-        (SENTINEL, {"private": SENTINEL}),
-    ]
+    calls = {
+        "literal": ("knowledge_search_literal", {"queries": [SENTINEL]}),
+        "ranked": ("knowledge_search_passages", {"queries": [SENTINEL]}),
+        "invalid_ranked": ("knowledge_search_passages", {"queries": f'["{SENTINEL}"]'}),
+        "read": ("knowledge_read", {"path": "note.md"}),
+        "stale": ("knowledge_read", {"path": "note.md", "expected_sha256": "0" * 64}),
+        "list": ("knowledge_list", {}),
+        "outside": ("knowledge_read", {"path": "../outside.md"}),
+        "invalid_read": ("knowledge_read", {"path": "note.md", "start_line": "1"}),
+        "unknown": (SENTINEL, {"private": SENTINEL}),
+    }
+
+    def response_fields(result: CallToolResult) -> dict[str, Any]:
+        return result.model_dump(
+            mode="json", include={"content", "structured_content", "is_error"}
+        )
+
+    def text_object(result: CallToolResult) -> dict[str, Any]:
+        assert len(result.content) == 1
+        content = result.content[0]
+        assert isinstance(content, TextContent)
+        return json.loads(content.text)
 
     async def check() -> None:
         async with Client(create_server(policy, ripgrep=RG)) as stdio:
@@ -672,12 +697,10 @@ def test_http_stdio_schemas_and_results(
                 tool.model_dump(mode="json")
                 for tool in (await stdio.list_tools()).tools
             ]
-            stdio_results = [
-                (await stdio.call_tool(name, args)).model_dump(
-                    mode="json", include={"content", "structured_content", "is_error"}
-                )
-                for name, args in calls
-            ]
+            stdio_results = {
+                case: response_fields(await stdio.call_tool(name, args))
+                for case, (name, args) in calls.items()
+            }
         app = create_http_app(policy, config, ripgrep=RG, key_fetch=fetch)
         async with (
             _lifespan(app),
@@ -721,27 +744,57 @@ def test_http_stdio_schemas_and_results(
             )
             assert initialized["protocolVersion"] == "2025-11-25"
             discovered = await rpc("tools/list", {}, 2)
+            assert {tool["name"] for tool in discovered["tools"]} == {
+                "knowledge_search_literal",
+                "knowledge_search_passages",
+                "knowledge_read",
+                "knowledge_list",
+            }
             assert [
                 Tool.model_validate(tool).model_dump(mode="json")
                 for tool in discovered["tools"]
             ] == stdio_tools
-            for number, ((name, args), expected) in enumerate(
-                zip(calls, stdio_results, strict=True), 3
-            ):
-                assert (
-                    CallToolResult.model_validate(
-                        await rpc(
-                            "tools/call", {"name": name, "arguments": args}, number
-                        )
-                    ).model_dump(
-                        mode="json",
-                        include={"content", "structured_content", "is_error"},
-                    )
-                    == expected
+            http_results = {}
+            for number, (case, (name, args)) in enumerate(calls.items(), 3):
+                result = CallToolResult.model_validate(
+                    await rpc("tools/call", {"name": name, "arguments": args}, number)
                 )
-            for path in ("/unknown", "/.well-known/oauth-protected-resource"):
+                assert response_fields(result) == stdio_results[case]
+                http_results[case] = result
+            ranked = http_results["ranked"]
+            assert not ranked.is_error
+            data = text_object(ranked)
+            assert ranked.structured_content == data
+            assert data["coverage"] == "current"
+            assert data["method"] == "bm25"
+            assert data["truncated"] is True
+            assert data["skipped"] == {
+                "too_large": 0,
+                "invalid_text": 1,
+                "unreadable": 0,
+            }
+            assert len(data["notes"]) == 5
+            assert (
+                f"2\t{SENTINEL}" in data["notes"][0]["passages"][0]["text"].splitlines()
+            )
+            literal = http_results["literal"]
+            assert not literal.is_error
+            assert literal.structured_content == text_object(literal)
+            assert len(text_object(literal)["matches"]) == 6
+            for case, code in (
+                ("invalid_ranked", "INVALID_ARGUMENT"),
+                ("stale", "STALE_CONTENT"),
+            ):
+                assert http_results[case].is_error
+                assert http_results[case].structured_content is None
+                assert text_object(http_results[case])["code"] == code
+            for path, status in (
+                ("/mcp", 405),
+                ("/unknown", 404),
+                ("/.well-known/oauth-protected-resource", 404),
+            ):
                 response = await client.get(path)
-                assert response.status_code == 404
+                assert response.status_code == status
                 assert response.headers["cache-control"] == "no-store"
 
     _run(check())
@@ -1842,3 +1895,240 @@ def test_proposal_startup_does_not_contact_remote(
     assert (state / "vault.git").is_dir()
     assert sum("init" in command for command in commands) == 1
     assert sum("fetch" in command for command in commands) == 1
+
+
+def test_embedding_launch_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HTTP takes both directories from TOML and keeps proposal state separate."""
+    root = tmp_path / "vault"
+    root.mkdir()
+    (root / ".git").mkdir()
+    path = tmp_path / "config.toml"
+    monkeypatch.setenv("KNOWLEDGE_MODEL_DIR", "ignored")
+    monkeypatch.setenv("KNOWLEDGE_CACHE_DIR", "ignored")
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    for mode in ("synthetic", "vault"):
+        base = _config_text(root, mode)
+        path.write_text(base)
+        assert load_launch_config(path).cache_dir is None
+        model = f'model_dir = "{tmp_path}/model"\n'
+        cache = f'cache_dir = "{tmp_path}/cache"\n'
+        path.write_text(base + model + cache)
+        launch = load_launch_config(path)
+        assert (launch.model_dir, launch.cache_dir) == (
+            tmp_path / "model",
+            tmp_path / "cache",
+        )
+        for invalid in (
+            model,
+            cache,
+            model + "cache_dir = 5",
+            model + f'cache_dir = "{tmp_path}/vault.git/cache"',
+            model + f'cache_dir = "{root}/cache"',
+        ):
+            path.write_text(base + invalid)
+            with pytest.raises(
+                ConfigurationError, match="HTTP configuration is invalid"
+            ):
+                load_launch_config(path)
+
+
+async def _eventually(condition: Callable[[], bool]) -> None:
+    async with asyncio.timeout(5):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+def test_http_refreshes_in_the_background_and_serves_hybrid(
+    config: HTTPConfig,
+    signing_keys: tuple[Any, Any],
+    tmp_path: Path,
+    http_logs: io.StringIO,
+) -> None:
+    """Serve keywords during the first refresh and hybrid results after it."""
+    root = tmp_path / "vault"
+    root.mkdir()
+    (root / "note.md").write_text(f"{SENTINEL} 保存\n", encoding="utf-8")
+    release = threading.Event()
+
+    class Slow(FakeGranite):
+        def embed_passage(self, text: str) -> Any:
+            assert release.wait(5)
+            return super().embed_passage(text)
+
+    cache = tmp_path / "cache"
+    app = create_http_app(
+        PathPolicy(root),
+        config,
+        ripgrep=RG,
+        key_fetch=_keys(config, signing_keys).fetch,
+        embeddings=fake_embeddings(cache, Slow()),
+    )
+
+    async def check() -> None:
+        async with (
+            _lifespan(app),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=app),
+                base_url="http://127.0.0.1:8000",
+                headers={
+                    "host": "mcp.example.com",
+                    "cf-access-jwt-assertion": _token(signing_keys[0], config),
+                    "accept": "application/json, text/event-stream",
+                },
+            ) as client,
+        ):
+
+            async def search() -> dict[str, Any]:
+                response = await client.post(
+                    "/mcp",
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "knowledge_search_passages",
+                            "arguments": {"queries": ["archive"]},
+                        },
+                    },
+                )
+                assert response.status_code == 200
+                return response.json()["result"]["structuredContent"]
+
+            first = await search()
+            assert (first["method"], first["fallback"]) == (
+                "bm25",
+                "semantic_unavailable",
+            )
+            assert first["notes"] == []
+            release.set()
+            await _eventually((cache / CACHE_FILENAME).exists)
+            second = await search()
+            assert (second["method"], second["fallback"]) == ("hybrid", None)
+            assert second["notes"][0]["passages"][0]["text"] == f"1\t{SENTINEL} 保存"
+
+    try:
+        _run(check())
+    finally:
+        release.set()
+    assert not any(
+        thread.name == "knowledge-refresh" for thread in threading.enumerate()
+    )
+    output = http_logs.getvalue()
+    assert all(
+        " request method=POST status=200 " in line for line in output.split("\n")[:-1]
+    )
+
+
+def test_background_refresh_recovers_and_repeats(
+    tmp_path: Path, http_logs: io.StringIO
+) -> None:
+    """A failed run is silent, and later runs pick up the model and new notes."""
+    root = tmp_path / "vault"
+    root.mkdir()
+    (root / "note.md").write_text("first\n", encoding="utf-8")
+    model = FakeGranite()
+    attempts = 0
+
+    def load() -> FakeGranite:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise EmbeddingError(SENTINEL)
+        return model
+
+    embeddings = LocalEmbeddings(InferenceWorker(load), tmp_path / "cache")
+
+    async def check() -> None:
+        async with refresh_in_background(PathPolicy(root), embeddings, 0.05):
+            await _eventually(lambda: model.passages == ["first"])
+            (root / "note.md").write_text("second\n", encoding="utf-8")
+            await _eventually(lambda: model.passages == ["first", "second"])
+
+    _run(check())
+    assert attempts == 2
+    assert http_logs.getvalue() == ""
+
+
+def test_shutdown_waits_for_the_active_passage(
+    config: HTTPConfig, signing_keys: tuple[Any, Any], tmp_path: Path
+) -> None:
+    """Finish one inference, start no other, and only then report shutdown."""
+    root = tmp_path / "vault"
+    root.mkdir()
+    for number in range(5):
+        (root / f"{number}.md").write_text(f"note {number}\n", encoding="utf-8")
+    entered = threading.Event()
+    release = threading.Event()
+
+    class Slow(FakeGranite):
+        def embed_passage(self, text: str) -> Any:
+            entered.set()
+            assert release.wait(5)
+            return super().embed_passage(text)
+
+    model = Slow()
+    cache = tmp_path / "cache"
+    app = create_http_app(
+        PathPolicy(root),
+        config,
+        ripgrep=RG,
+        key_fetch=_keys(config, signing_keys).fetch,
+        embeddings=fake_embeddings(cache, model),
+    )
+    at_shutdown: list[tuple[int, bool]] = []
+
+    async def observed(scope: Scope, receive: Receive, send: Send) -> None:
+        async def record(message: Message) -> None:
+            if message["type"] == "lifespan.shutdown.complete":
+                refreshing = any(
+                    thread.name == "knowledge-refresh"
+                    for thread in threading.enumerate()
+                )
+                at_shutdown.append((len(model.passages), refreshing))
+            await send(message)
+
+        await app(scope, receive, record)
+
+    async def check() -> None:
+        async with _lifespan(observed):
+            assert await asyncio.to_thread(entered.wait, 5)
+            asyncio.get_running_loop().call_later(0.3, release.set)
+
+    try:
+        _run(check())
+    finally:
+        release.set()
+    assert at_shutdown == [(1, False)]
+    assert len(model.passages) == 1
+    assert list(cache.iterdir()) == []
+
+
+def test_launcher_passes_the_embedding_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The HTTP launcher enables hybrid search only when both paths are set."""
+    from knowledge_server.adapter import http_main
+
+    root = tmp_path / "checkout" / "notes"
+    shutil.copytree(FIXTURES, root)
+    (root.parent / ".git").mkdir()
+    path = tmp_path / "config.toml"
+    monkeypatch.setattr(http_main, "configure_http_logging", lambda: None)
+    monkeypatch.setattr(http_main.uvicorn, "run", lambda *args, **kwargs: None)
+    received: list[LocalEmbeddings | None] = []
+    monkeypatch.setattr(
+        http_main,
+        "create_http_app",
+        lambda *args, **kwargs: received.append(kwargs["embeddings"]),
+    )
+    path.write_text(_config_text(root))
+    assert http_main.main(["--config", str(path)]) == 0
+    directories = f'model_dir = "{tmp_path}/model"\ncache_dir = "{tmp_path}/cache"\n'
+    path.write_text(_config_text(root) + directories)
+    assert http_main.main(["--config", str(path)]) == 0
+    assert received[0] is None
+    assert received[1] is not None
+    assert received[1].cache_dir == tmp_path / "cache"
+    assert not (tmp_path / "cache").exists()

@@ -48,9 +48,9 @@ details, troubleshooting, and how the tools behave.
 
 ChatGPT, Claude.ai, and Gemini reach the server over HTTPS, so it runs as a
 service.
-The [guide for web clients](docs/use-with-web-clients.md) sets it up on a
-small Linux VM behind Cloudflare Tunnel and Cloudflare Access, connects the
-clients, and enables write proposals and their review. Cloudflare and the
+[Deploy with Compose](docs/v2/maintenance.md) on Linux behind Cloudflare
+Tunnel and Cloudflare Access. The [web client guide](docs/use-with-web-clients.md)
+covers client setup and proposal review. Cloudflare and the
 client's provider (OpenAI, Anthropic, or Google) handle the note excerpts
 that the client receives.
 
@@ -61,9 +61,14 @@ that the client receives.
 - [Use with local MCP hosts](docs/use-with-local-hosts.md): connecting Claude
   Code or Codex CLI so that they can search and read the notes. It also
   describes how the tools behave for every client.
+- [Operate the HTTP service with Docker Compose](docs/v2/maintenance.md)
+  covers installation, host synchronization and rollback.
 - [Use with web clients](docs/use-with-web-clients.md): connecting ChatGPT,
   Claude.ai, and Gemini through a server running in a VM, so that they can
   search, read, and propose changes to the notes.
+
+- [Set up hybrid search](docs/local-embeddings.md): downloading the local
+  embedding model and building the vector cache for either setup.
 
 ### Design
 
@@ -89,17 +94,19 @@ that the client receives.
   documentation, docstrings, and comments.
 - [Glossary](GLOSSARY.md): the project's terms, such as "knowledge vault",
   "local vault checkout", and "vault owner" .
-- [Roadmap](docs/roadmap.md): possible next steps, and how to plan and finish
-  a task.
+- The [roadmap](docs/roadmap.md) lists active tasks and candidates for
+  later work. It explains how to plan and finish a task.
 - [Sample notes and retrieval questions](docs/sample-notes.md): the invented
   notes that the tests use, fixed questions that check retrieval quality, and
   the known weaknesses of search.
 
 ## Development
 
-Development needs Python 3.14 or later, uv, `make`, and ripgrep; the search
-tests run `rg` and fail without it. The tests use the invented notes in
-`tests/fixtures/vault/` and need no real vault, accounts, or network access.
+Development needs Python 3.14 or later with SQLite FTS5, uv, `make`, and
+ripgrep. The search tests run `rg` and fail without it. Tests use the invented
+notes in `tests/fixtures/vault/` and need no real vault, accounts, or network access.
+
+The automated checks use an invented model and need no model files.
 
 Run all checks from the repository root:
 
@@ -124,7 +131,15 @@ uv run pytest
 GitHub Actions runs `make check` on every push to `main`, and on other
 branches only on request, so run it locally before merging into `main`.
 
-## Status
+## Search
 
-Knowledge Server is a personal project in regular use. The
-[roadmap](docs/roadmap.md) lists possible next steps.
+Use `knowledge_search_passages` for questions. It ranks Markdown sections
+by keywords with SQLite FTS5 and BM25. After you
+[set up hybrid search](docs/local-embeddings.md), it also ranks them by
+meaning with a local embedding model. Use `knowledge_search_literal` to
+find exact text. Both tools return line numbers you can check with
+`knowledge_read`.
+
+See the [roadmap](docs/roadmap.md#active-tasks) for the current task and
+the [implementation plan](docs/v2/implementation-plan.md) for the release
+and migration sequence.

@@ -21,11 +21,11 @@ from knowledge_server.core.limits import DEFAULT_LIMITS, Limits
 from knowledge_server.core.models import (
     DomainErrorCode,
     KnowledgeError,
-    SearchRequest,
-    SearchResult,
+    LiteralSearchRequest,
+    LiteralSearchResult,
 )
 from knowledge_server.core.paths import PathPolicy, ResolvedPath
-from knowledge_server.core.search import search_notes
+from knowledge_server.core.search import search_literal
 
 _FOUND_RG = shutil.which("rg")
 if _FOUND_RG is None:
@@ -53,14 +53,16 @@ def _search(
     case_sensitive: bool = False,
     limits: Limits = DEFAULT_LIMITS,
     ripgrep: str = RG,
-) -> SearchResult:
-    request = SearchRequest(
+) -> LiteralSearchResult:
+    request = LiteralSearchRequest(
         queries=[query] if isinstance(query, str) else query,
         path=path,
         max_results=max_results,
         case_sensitive=case_sensitive,
     )
-    return asyncio.run(search_notes(PathPolicy(root), request, limits, ripgrep=ripgrep))
+    return asyncio.run(
+        search_literal(PathPolicy(root), request, limits, ripgrep=ripgrep)
+    )
 
 
 def _search_error(
@@ -71,7 +73,7 @@ def _search_error(
     return error.value
 
 
-def _hits(result: SearchResult) -> list[tuple[str, int]]:
+def _hits(result: LiteralSearchResult) -> list[tuple[str, int]]:
     return [(match.path, match.line) for match in result.matches]
 
 
@@ -946,8 +948,8 @@ def test_cancellation_kills_and_reaps(
 
     async def run_and_cancel() -> None:
         task = asyncio.create_task(
-            search_notes(
-                PathPolicy(root), SearchRequest(queries=["hit"]), ripgrep=ripgrep
+            search_literal(
+                PathPolicy(root), LiteralSearchRequest(queries=["hit"]), ripgrep=ripgrep
             )
         )
         while not recorder.processes:
@@ -973,8 +975,8 @@ def test_second_cancellation_during_cleanup_still_reaps(
 
     async def run_and_cancel_twice() -> None:
         task = asyncio.create_task(
-            search_notes(
-                PathPolicy(root), SearchRequest(queries=["hit"]), ripgrep=ripgrep
+            search_literal(
+                PathPolicy(root), LiteralSearchRequest(queries=["hit"]), ripgrep=ripgrep
             )
         )
         while not recorder.processes:
@@ -1020,8 +1022,8 @@ def test_cancellation_during_loading(
 
     async def run_and_cancel() -> None:
         task = asyncio.create_task(
-            search_notes(
-                PathPolicy(tmp_path), SearchRequest(queries=["hit"]), ripgrep=RG
+            search_literal(
+                PathPolicy(tmp_path), LiteralSearchRequest(queries=["hit"]), ripgrep=RG
             )
         )
         while not loaded:

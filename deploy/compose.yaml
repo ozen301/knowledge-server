@@ -1,0 +1,44 @@
+name: knowledge-server
+services:
+  server:
+    image: ${SERVER_IMAGE:?Set SERVER_IMAGE to the reviewed local image}
+    pull_policy: never
+    user: "${SERVER_UID:?Set SERVER_UID}:${SERVER_GID:?Set SERVER_GID}"
+    network_mode: host
+    read_only: true
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 60s
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: journald
+      options:
+        tag: knowledge-server
+    environment:
+      STATE_DIRECTORY: /tmp/state
+    tmpfs:
+      - /tmp:size=128m,mode=0700,uid=${SERVER_UID},gid=${SERVER_GID}
+    volumes:
+      - type: bind
+        source: /etc/knowledge-server
+        target: /etc/knowledge-server
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /srv/knowledge-vault
+        target: /srv/knowledge-vault
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /opt/knowledge-server-models
+        target: /opt/knowledge-server-models
+        read_only: true
+        bind:
+          create_host_path: false
+      - cache:/cache
+volumes:
+  cache:

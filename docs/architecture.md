@@ -9,9 +9,9 @@ together. It is an introduction for developers who are new to the code. The
 
 knowledge-server lets an AI agent use a personal collection of Markdown notes.
 The agent's host application (the MCP host) starts the server and calls its
-tools. The agent can search the notes for a phrase, read a range of lines from
-a note, and list a directory. Results name notes and directories by their
-path in the vault, so the agent can cite its source.
+tools. The agent can search for a phrase, find ranked passages,
+read a range of lines from a note, and list a directory. Results name
+notes and directories by their path in the vault, so the agent can cite its source.
 
 The server reads notes from the local vault checkout. It never changes a
 note, never searches Git history, and never runs code or follows links found
@@ -23,39 +23,27 @@ owner reviews and merges into `main`.
 
 ## The big picture
 
-The server is one Python package that runs as one process. It serves the
-tools over stdio and through a [protected HTTP entry
-point](#protected-http-entry-point) on loopback. Requests pass
-through three layers. This diagram shows the stdio route; HTTP requests
-enter through `adapter/http*.py` and use the same tools, core, and policy:
+A local MCP host starts the server as a subprocess and exchanges messages
+over stdio. Web clients reach the [protected HTTP entry
+point](#protected-http-entry-point) through a tunnel. Both routes use
+the same MCP adapter and knowledge core. Only HTTP can enable proposals.
 
-```text
-MCP host (for example, a desktop AI client)
-    | starts the server as a subprocess; messages go over stdin/stdout
-    v
-MCP adapter
-    adapter/server.py  - tool wrappers, schemas, error translation
-    __main__.py        - startup checks and stdio launch
-    adapter/http*.py   - protected HTTP entry point and its launcher
-    |
-    v
-Knowledge core
-    core/paths.py      - which paths are visible
-    core/reader.py     - read, list, and the shared note loader
-    core/search.py     - literal search through ripgrep
-    core/writer.py     - write proposals
-    core/git.py        - Git work for proposals: commits, pushes, listing
-    core/models.py, core/limits.py - shared data types and limits
-    |
-    v
-Local vault checkout (the directory named by KNOWLEDGE_ROOT)
+```mermaid
+flowchart TD
+    Local["Local MCP host"] -->|stdio| Stdio["__main__.py"]
+    Web["Web client"] -->|HTTPS via tunnel| HTTP["HTTP gate on loopback"]
+    Stdio --> Adapter["MCP adapter · adapter/server.py"]
+    HTTP --> Adapter
+    Adapter -->|Validated arguments| Core["Knowledge core"]
+    Core -->|Read notes| Vault["Local vault checkout"]
+    Core -->|Rank by meaning| Model["Local model and vector cache"]
+    Core -->|Proposals over HTTP| Repo["Server's Git repository"]
+    Repo -->|Fetch and push branches| Remote["Vault remote"]
 ```
 
-`config.py` sits beside these layers and validates the root once at startup;
-it never guesses a default root. For stdio, the root comes from the
-`KNOWLEDGE_ROOT` environment variable. The HTTP launcher ignores that
-variable: it takes the root from its explicit configuration file and passes
-it to the same validation.
+`config.py` validates the configured root once at startup. The stdio entry
+point reads the root from `KNOWLEDGE_ROOT`. The HTTP launcher reads it
+from its configuration file and ignores the environment variable.
 
 The layers are separate for these reasons:
 
@@ -67,7 +55,8 @@ The layers are separate for these reasons:
   The adapter only translates between MCP messages and core calls. Because of
   this, all tools follow the same rules.
 - **The vault is only read.** For proposals, the server writes only in a
-  Git repository of its own, from which it pushes proposal branches. A cron
+  Git repository of its own, from which it pushes proposal branches. A
+  refresh writes only the vector cache. A host
   job synchronizes the local vault checkout with Git, and the vault owner
   merges proposals; both happen outside the server.
 
@@ -79,6 +68,11 @@ The layers are separate for these reasons:
 for example `ReadRequest` and `ReadResult`. These Pydantic models reject
 unknown fields and wrong types. The adapter builds the MCP tool schemas from
 them, so their field descriptions are written for tool callers.
+
+`LiteralSearchRequest` and `PassageSearchRequest` inherit the `path`
+field and query validation from `_SearchRequest`. Each describes how
+its tool interprets the queries. Only literal search accepts
+`case_sensitive` and `max_results`.
 
 Core operations raise one exception type for an expected failure,
 `KnowledgeError`, with a code such as `NOT_FOUND` and a fixed message that
@@ -109,22 +103,26 @@ can still be too large or not valid text.
 
 ### Read, list, and the shared loader: `core/reader.py`
 
-`read_note()` and `list_directory()` implement two of the three read tools.
+`read_note()` and `list_directory()` implement two of the four read tools.
 
 `load_note()` is the shared bounded loader. It opens each path component
 relative to its parent without following symlinks, so a symlink or FIFO
 swapped in after the policy check is rejected. It reads at most the file-size
-limit plus one byte and checks that the text is valid UTF-8. Search uses the
-same checks through `load_note_text()`, which also counts each chunk against
-the search's byte budget and deadline. Because both use the same code, search
-and read accept the same notes.
+limit plus one byte and checks that the text is valid UTF-8. Literal search
+uses the same checks through `load_note_text()`. Both loaders can check
+the deadline and charge each chunk against a search's byte budget.
+
+`core/search_sources.py` shares directory traversal and scan limits
+between literal search and passage selection. Each search counts all
+entries it inspects, including hidden entries, and all bytes it loads,
+including bytes from skipped notes.
 
 ### Write proposals: `core/writer.py` and `core/git.py`
 
 `propose_note()` and `propose_edit()` implement the two write tools.
 `ProposalBranches` in `core/git.py` does their Git work and also lists
 proposals and reads notes from a branch. It works in the server's own bare
-Git repository, `/var/lib/knowledge-server/vault.git` under the service unit,
+Git repository, `vault.git` under `STATE_DIRECTORY`,
 which the launcher creates if it is missing. The server may only read the
 local vault checkout and so cannot commit there. Instead, at startup and
 before each new proposal, it copies the checkout's commits into its own
@@ -154,10 +152,9 @@ order.
 
 ### Literal search: `core/search.py`
 
-`search_notes()` implements `knowledge_search`: it finds lines that contain
-any of the request's queries, each a literal phrase, not split into words and
-not ranked. It is an `async` function, so that cancelling the request stops
-it, and it runs in two stages:
+`search_literal()` implements `knowledge_search_literal`. It finds lines
+that contain any of the requested phrases and returns them in path and
+line order. The asynchronous search runs in two stages.
 
 1. **Load.** A worker thread discovers notes with the path policy and loads
    each one with the shared loader. Notes that cannot be read are skipped and
@@ -178,8 +175,77 @@ Search enforces a deadline and budgets for visited entries, loaded bytes, and
 ripgrep output. On a timeout, a cancellation, or an exceeded budget, it kills
 and reaps the ripgrep process. A filesystem call that is already blocked
 cannot be interrupted, so the loading thread can outlive a search that has
-returned. The [contract](tool-contract.md#knowledge_search) gives the
+returned. The [contract](tool-contract.md#knowledge_search_literal) gives the
 details.
+
+### Ranked search
+
+`search_passages()` in `core/ranked.py` implements
+[`knowledge_search_passages`](tool-contract.md#knowledge_search_passages).
+A worker thread builds an in-memory SQLite FTS5 index for the requested
+scope. `core/terms.py` supplies the same words and character pairs for
+indexing, queries and excerpt selection. BM25 ranks sections by keywords
+for each phrasing. `core/semantic.py` ranks the same sections by meaning.
+The search takes turns across the ranked lists so that neither one query
+nor one method can fill the result first. If vector ranking cannot cover
+the whole request in time, the search drops it and reports a BM25
+fallback.
+
+A ranked search can wait up to 25 seconds for the model. Two threads of
+its own keep these waits away from the threads that serve other tools.
+
+`core/passages.py` divides a note into [Markdown
+sections](v2/design.md#markdown-passages). Each passage identifies a
+path, a hash of the raw bytes and an inclusive line range. It also
+locates the title, metadata, ancestor headings and nearby context
+so callers can tell which context lies outside the section.
+
+`core/passage_scan.py` scans the requested file or directory and lets
+the caller select passages. It checks the whole scope again, even for
+an empty selection. A new note could change the answer. If paths,
+hashes or skipped sources change, it discards the selection and tries
+once more within the same limits. A second change yields incomplete
+coverage and no passages. Verified lines come from the load that
+confirmed the hash. A follow-up read can check the same hash before
+returning lines from the checkout or a proposal.
+
+`core/excerpts.py` groups verified passages by note and fits numbered
+source ranges and context into the ranked result's JSON byte limit.
+
+### Local embeddings and the vector cache
+
+An embedding is a vector that represents the meaning of a text. Passages
+and queries with similar meanings have vectors with a high dot product.
+Both launchers read the optional
+[model and cache directories](tool-contract.md#local-embeddings) and pass
+them to ranked search as `LocalEmbeddings`.
+
+- `core/embedding_inputs.py` splits a section into pieces that fit the
+  model, using the same Markdown blocks as excerpt selection. It records
+  the source span of each piece separately from repeated heading context.
+  Line numbers start at one. Character offsets start at zero and exclude
+  the end position.
+- `core/embeddings.py` verifies the pinned files, runs Granite on the CPU
+  and scores normalized vectors with NumPy. An input key identifies the
+  model configuration and the exact input text.
+- `core/inference.py` owns the process's only model session. One thread
+  runs one inference at a time. Callers wait outside that thread, so a
+  search can fall back while a native call is still running. Refresh
+  waits for searches between passages.
+- `core/vector_cache.py` reads and refreshes the SQLite file that maps
+  input keys to passage vectors. A refresh writes a new file and replaces
+  the old one, so a search never sees a partial cache.
+- `core/semantic.py` ranks one request. It looks up the inputs derived
+  from the live scan, embeds missing ones in memory and keeps them for
+  the request's retry.
+
+Only the live source scan can supply a path, version and line range for a
+citation. A vector left in the cache for a hidden or deleted note has no
+input to match, so it cannot produce a hit.
+
+The `knowledge-server-refresh` command in `refresh.py` refreshes the cache
+of a stdio installation. The HTTP server refreshes its own cache on a
+background thread in `adapter/http.py`.
 
 ### MCP adapter
 
@@ -190,13 +256,14 @@ message to stderr and exits with status 1; otherwise it serves the tools over
 stdio until the host closes stdin. Logs go to stderr, so stdout carries only
 MCP messages.
 
-`create_server()` in `adapter/server.py` registers the three read tools on an
+`create_server()` in `adapter/server.py` registers the four read tools on an
 SDK `MCPServer`, and the three proposal tools when its caller passes the vault
 remote; only the HTTP launcher does. The request and result models' schemas
 become the input and output schemas. For each call, the request model validates
 the raw arguments, and the tool calls one core function. Read, list, and the
-proposal tools run in a worker thread. Search is awaited directly, so cancelling
-the request kills its ripgrep process. A `KnowledgeError` becomes a tool error
+proposal tools run in a worker thread. The adapter awaits both searches.
+Cancellation stops ranked work at a checkpoint and kills any active
+literal search subprocess. A `KnowledgeError` becomes a tool error
 with the code and message
 ([format](tool-contract.md#error-and-change-behavior)). Any other exception
 becomes `INTERNAL_ERROR`, and the log names only the exception type and source
@@ -219,18 +286,19 @@ contract](http-contract.md) specifies its exact checks, and the [design
 decisions](design-decisions.md#why-this-remote-route) explain the remote route
 through Cloudflare and the VM services.
 
-Each HTTP request passes a gate before any MCP handling, then reaches the
-same tools, knowledge core, and path policy as stdio. In stateless mode, the
-server keeps no MCP session between requests and answers with plain JSON
-instead of an event stream. [Trust boundaries](#trust-boundaries) explains
-the checks:
+The HTTP gate checks each request before the MCP SDK receives it.
+The SDK serves stateless requests at `/mcp` and returns JSON responses.
+The [HTTP contract](http-contract.md#listener-and-request-gate) defines
+the limits and rejection responses.
 
-```text
-HTTP request
-    -> gate: Host, then Origin, then Access assertion
-    -> bounds: requests in progress, then body size and read time
-    -> SDK Streamable HTTP at /mcp (stateless, JSON responses)
-    -> the same tools -> knowledge core -> root
+```mermaid
+flowchart TD
+    Request["HTTP request"] --> Host["Check Host"]
+    Host --> Origin["Check Origin if present"]
+    Origin --> Auth["Verify the Access assertion"]
+    Auth --> Capacity["Reserve a request slot"]
+    Capacity --> Body["Limit body size and read time"]
+    Body --> SDK["MCP SDK · Streamable HTTP"]
 ```
 
 The launcher reads one private TOML file, named on the command line, that
@@ -260,83 +328,48 @@ The code is in `adapter/`:
   all other diagnostics, which could contain tokens, headers, queries, or
   note text.
 
-`deploy/` holds the server's systemd unit, which runs it as a dedicated account
-with a read-only view of the file system, and an example configuration. The
-[guide for web clients](use-with-web-clients.md) installs them with cloudflared
-and the vault synchronization. The unit gives the server one state
-directory, `/var/lib/knowledge-server`, for its repository for proposals.
+[Compose](v2/maintenance.md) runs the locked HTTP image. The application
+can rebuild its temporary Git repository from the read-only checkout
+and remote branches. The vector cache survives replacement in a named
+volume. The host timer runs `deploy/sync-vault` as the checkout owner.
+It records the time of the last verified pull independently of application
+health. The [tunnel connector](v2/maintenance.md#connect-the-tunnel) runs
+outside this Compose project and can serve other services.
 
 ## Trust boundaries
 
-A remote request gains trust in steps. It moves through three zones, and a
-boundary of checks follows each zone. At the first boundary, the request is
-authenticated twice: by Cloudflare Access at the edge and then by this
-server. At the second, the adapter validates the tool arguments. At the
-third, the core limits what the request can read:
+A remote read must pass four checks. Cloudflare Access authenticates the
+client at the edge. The server independently verifies the assertion,
+validates the arguments and limits access to the requested files.
 
-```text
-+------------------------------------------------+
-| ZONE 1: EXTERNAL, UNTRUSTED                    |
-|                                                |
-| ChatGPT, Claude.ai, or Gemini                  |
-|   -> internet -> Cloudflare edge               |
-+-----------------------+------------------------+
-                        |
-                        |  Authentication 1: Cloudflare Access (OAuth)
-                        |  grants access to the Access application
-                        |
-                        |  Authentication 2: HTTPApplication verifies
-                        |  the Access assertion (JWT)
-========================|=========================
-                        | authenticated request
-                        v
-+------------------------------------------------+
-| ZONE 2: PROTOCOL AND ADAPTER                   |
-|                                                |
-| MCP SDK -> adapter/server.py                   |
-+-----------------------+------------------------+
-                        |
-                        |  strict request model
-========================|=========================
-                        | typed request
-                        v
-+------------------------------------------------+
-| ZONE 3: KNOWLEDGE CORE                         |
-|                                                |
-| reader.py, search.py, writer.py                |
-+-----------------------+------------------------+
-                        |
-                        |  PathPolicy, content and resource limits
-========================|=========================
-                        | visible note, bounded read
-                        v
-                Files under the root
+```mermaid
+flowchart TD
+    Client["Web client"] --> Access["Cloudflare Access"]
+    Access -->|Owner sign-in and Access assertion| Gate["HTTPApplication"]
+    Gate -->|Verified assertion| Adapter["MCP SDK and adapter"]
+    Adapter -->|Validated request| Core["Knowledge core"]
+    Core -->|PathPolicy and resource limits| Files["Visible notes under the root"]
 ```
 
-Passing one check does not skip the next:
-
-1. **Authentication 1: Cloudflare Access.** At the edge, Access
+1. **Cloudflare Access.** At the edge, Access
    authenticates the web client with OAuth and lets a request through only
    if the owner-only policy allows it. It then adds the Access assertion
    to the request.
-2. **Authentication 2: `HTTPApplication`.** Cloudflare Tunnel and
-   cloudflared only carry the request to the VM; they do not authenticate the
-   client. Any other program in the same network namespace, such as one on
-   the VM, can also connect to the loopback listener, so a request there did
-   not necessarily come through Access. The gate accepts a request only if
-   its Access assertion is signed by Cloudflare for the configured Access
-   application and the pinned [owner subject](http-contract.md#owner-identity),
+2. **Assertion verification.** Cloudflare Tunnel and cloudflared carry
+   the request to the VM. Other programs in the same network namespace
+   can connect directly to the loopback listener. The gate checks that
+   Cloudflare signed the assertion for the configured Access application
+   and the pinned [owner subject](http-contract.md#owner-identity),
    the vault owner's identifier. Only then does the SDK see the request.
 3. **Arguments.** Authentication shows who is calling, not that the
    arguments are safe. The adapter validates the raw arguments with the
    tool's request model, so the core receives a typed request and never sees
    HTTP headers, tokens, or raw MCP arguments.
 4. **Files.** A valid request still gets no general file access. The core
-   offers only the three read operations and the proposal operations.
+   offers only the four read operations and the proposal operations.
    `PathPolicy` decides which paths are visible, also in proposal commits,
-   and `reader.py`, `search.py`, `writer.py`, and `git.py` enforce the
-   content and resource limits. The service unit limits writes to the
-   server's own directory, `/var/lib/knowledge-server`.
+   and the core modules enforce the content and resource limits. The deployment
+   restricts application writes to private state and temporary storage.
 
 On the stdio route, the vault owner's MCP host starts the server, so there is
 no authentication; argument validation and the file limits are the same as

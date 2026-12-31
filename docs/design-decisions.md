@@ -5,16 +5,15 @@ decisions to preserve, the remote route for web clients, and its trust
 boundary. The [architecture overview](architecture.md) describes the
 components, the [tool contract](tool-contract.md) and the [HTTP
 contract](http-contract.md) specify exact behavior, and the
-[roadmap](roadmap.md) lists optional later work.
+[roadmap](roadmap.md) lists active tasks and candidates for later work.
 
 ## Goal
 
 Build a small MCP server that lets an agent find an existing note, read the
-relevant lines, and cite its vault-relative path. Make that workflow useful
-before adding indexing or document conversion.
+relevant lines, and cite its vault-relative path.
 
-The existing Markdown files remain authoritative. Any future database,
-extracted text, or embedding index must be rebuildable from original sources.
+Markdown files remain authoritative. All indexes and extracted text must
+be rebuildable from the original sources.
 
 ## Scope and context
 
@@ -24,7 +23,7 @@ restarts it. These assumptions keep operations simple. They do not weaken the
 note-access boundaries, which stay strict for every transport.
 
 The remote route needs one Linux host with systemd, here called the VM, that
-runs the server and cloudflared as services.
+runs the server and cloudflared.
 
 The server is one Python package that runs as one process: an MCP adapter
 over an MCP-free knowledge core. Use ordinary typed functions and data models;
@@ -41,12 +40,11 @@ abstraction before a second backend exists.
    symlink is rejected, even one to another note, because a symlink can point
    outside the vault and can change after a check. Git ignore rules are not
    an authorization system.
-3. **Start with literal search.** `ECC Ryzen` means that literal phrase, not
-   semantic similarity or an implicit AND query. Future search modes must not
-   silently change this behavior. One call may give several queries, which
-   are alternatives (OR): agents without semantic search try several
-   wordings, and one call for all of them saves round trips and can reduce
-   context use.
+3. **Keep literal and ranked search separate.** Literal search finds the
+   exact phrase `ECC Ryzen`. Ranked search can return a passage containing
+   either word or one with a similar meaning. Separate tools let agents choose the matching rule and
+   result format. A literal search can try several alternative phrases in
+   one call to save round trips.
    Hits do not say which query matched, because ripgrep does not report it
    and adding it would need more passes or a matcher of our own.
 4. **Make responses bounded and citable.** Return logical paths, line numbers,
@@ -69,13 +67,13 @@ abstraction before a second backend exists.
    the vault owner merges into `main`: a proposal for `AGENTS.md` stays on
    its unreviewed branch, and the read tools return it only when the agent
    names that branch.
-6. **Keep operational state separate.** Operational state, such as future
-   indexes and caches and the server's Git repository for proposals, lives
+6. **Keep operational state separate.** Operational state, such as the
+   vector cache and the server's Git repository for proposals, lives
    outside both the vault and the source repository and can be rebuilt.
    Proposals are not operational state but pending note content, which
    cannot be rebuilt. They live on branches of the vault remote, so
    that the vault owner can review them in any clone.
-7. **Use ripgrep for initial literal search.** Its integration must use the
+7. **Use ripgrep for literal search.** Its integration must use the
    shared file policy, bounded subprocess output, deadlines, and cancellation.
    ripgrep is the current implementation choice, not a permanent requirement;
    [existing implementation choices](#existing-implementation-choices) states
@@ -87,8 +85,7 @@ abstraction before a second backend exists.
    into `main`. A new proposal starts from the commit of the local vault
    checkout, so that the vault owner can merge it like any other branch.
    Local hosts can edit the vault directly, so stdio stays read-only. The
-   service unit, not only the path policy, keeps the local vault checkout
-   read-only.
+   deployment also keeps the local vault checkout read-only.
 
 The server needs write access to the vault remote: an SSH key or an HTTPS
 access token of the service account, or, for a vault remote on a network share
@@ -98,7 +95,7 @@ limits that access to some branches, so a compromised server could change
 backups, and every clone that fetched a proposal branch, even after the branch
 is deleted. The vault owner accepts both risks, so that proposals can be
 reviewed in any clone with Git alone. The synchronization uses the same
-access, outside the unit, so the first risk covers its cron job too.
+access outside the HTTP process, so the first risk covers the sync job too.
 
 The design assumes that the vault owner controls the local vault checkout and
 that concurrent edits are trusted. Path checks and symlink rejection protect
@@ -211,38 +208,48 @@ performance only if ordinary use reveals errors or unacceptable delays.
 Each write request and proposal listing is bounded, but nothing bounds the
 total size or number of proposals. Only the vault owner can call the tools,
 and the vault owner deletes merged and rejected branches. Objects that
-accumulate in the server's repository can fill the VM's disk, but they
-cannot change a canonical note. Do not rely on the client to confirm writes:
+accumulate in the server's repository can fill temporary storage or disk.
+They cannot change a canonical note. Do not rely on the client to confirm writes:
 ChatGPT has written without asking when the vault owner had asked it to
 write.
 
 ### VM services and network
 
-The server and cloudflared run as systemd services in the same VM and
-communicate over loopback; the [guide for web
-clients](use-with-web-clients.md) installs and operates them. No containers
-or hypervisor-specific configuration are needed.
+Build the HTTP image on the service host and run it with Compose. One
+owner maintains one HTTP installation, so publishing through a registry
+would add a workflow, credentials and package access without a second
+consumer. Python and uv stay inside the image build. The host needs network
+access and spare CPU and disk space during a build. Keep the previous image
+for rollback, because rebuilding an old commit can pick up newer base image
+packages. Reconsider a registry if several hosts need the same image.
 
-- **Synchronization.** A cron job of the service account fast-forwards a
-  dedicated checkout, and a diverged history stops the pull instead of
-  merging. The job uses the server's own access to the vault remote, so the
-  VM needs no second credential, and the pull does not depend on how the
-  vault owner's account stores its credentials, which may need a terminal.
-  The service account owns the checkout, so the unit's read-only file
-  system, not file permissions, keeps the server from writing there. A
-  bare Git remote alone cannot serve as the readable collection. Add
-  snapshot machinery only for a demonstrated need.
+Route the MCP hostname through the cloudflared instance that already serves
+the host's other services. The server verifies the Access assertion on every
+request, whichever connector delivers it. A separate connector could be
+stopped on its own, but it would add a second process, token and update path
+for one route. The cost is that a connector failure affects every service, and
+moving the route between hosts requires edits in the Cloudflare dashboard.
+
+Host networking keeps the listener on loopback and preserves access to
+other host loopback services. Use only a trusted shared host.
+
+- **Synchronization.** A host systemd timer fast-forwards a dedicated
+  checkout using the same scoped HTTPS credential as the server. Short
+  polling keeps the read path independent of the network without adding
+  a webhook listener. The container sees a read-only mount even though
+  the sync account owns the checkout.
 - **Merging proposals.** The server only reads the local vault checkout, so
   it creates proposal commits in a bare Git repository of its own and pushes
   them to the vault remote. It copies the checkout's history into that
   repository instead of borrowing the checkout's objects through a Git
   object alternate, because garbage collection in the checkout could delete
-  borrowed objects that the server still needs. The copy costs about as much
-  disk space as the checkout's history. The repository holds nothing that
-  exists only there once a push succeeds, so it can be deleted while the
-  server is stopped, and the next start rebuilds it. The vault owner merges
-  or deletes proposal branches in any clone, and the cron pull brings the
-  merged notes to the local vault checkout. The review needs no session on
+  borrowed objects that the server still needs. Compose uses a bounded tmpfs for
+  this copy to avoid permanent duplicate history. Check its size and the cold
+  import time with the real vault before the switch. The repository holds
+  nothing that exists only there once a push succeeds, so it can be deleted
+  while the server is stopped, and the next start rebuilds it. The vault owner
+  merges or deletes proposal branches in any clone, and the next pull brings
+  the merged notes to the local vault checkout. The review needs no session on
   the VM and no server stop.
 
 ### Exposed scope
@@ -256,10 +263,11 @@ authorization.
 
 ## Shutdown and revocation
 
-Stopping cloudflared or the origin is the local shutdown: stopping either one
-removes access, and access returns after it restarts. The [emergency
-stop](use-with-web-clients.md#emergency-stop) stops and disables both. It
-depends on management access to the VM, which the vault owner accepted.
+Stopping the origin is the local shutdown: it removes access without
+interrupting other services that share cloudflared, and access returns after
+the origin restarts. The [emergency stop](v2/maintenance.md#emergency-stop)
+removes the container, so a reboot does not start it again. It depends on
+management access to the VM, which the vault owner accepted.
 Cloudflare does not document how deleting a published route affects active
 connections, so a stop from the Cloudflare side is not relied on; test it,
 with Access protection in place, before relying on it.

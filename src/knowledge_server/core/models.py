@@ -11,7 +11,7 @@ import re
 import unicodedata
 from collections.abc import Iterable
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     BaseModel,
@@ -72,7 +72,7 @@ _SAFE_MESSAGES: dict[DomainErrorCode, str] = {
     DomainErrorCode.ALREADY_EXISTS: "The requested note or branch already exists.",
     DomainErrorCode.GIT_FAILED: "The Git operation could not be completed.",
     DomainErrorCode.STALE_CONTENT: (
-        "The content or branch changed; read it again and repeat the write."
+        "The content or branch changed. Check the latest version and try again."
     ),
     DomainErrorCode.TEXT_NOT_FOUND: "The text to replace was not found.",
     DomainErrorCode.TEXT_NOT_UNIQUE: (
@@ -229,29 +229,22 @@ def _check_write_text(texts: Iterable[str]) -> None:
         raise ValueError(f"The text must be at most {_TEXT_LIMIT_KIB} KiB of UTF-8.")
 
 
-class SearchRequest(ContractModel):
-    """Arguments for literal search with one or more alternative queries."""
-
-    queries: list[
+_Queries = Annotated[
+    list[
         Annotated[
             str,
             Field(
                 strict=True, min_length=1, max_length=DEFAULT_LIMITS.max_query_length
             ),
         ]
-    ] = Field(
-        strict=True,
-        min_length=1,
-        max_length=DEFAULT_LIMITS.max_search_queries,
-        description=(
-            f"1 to {DEFAULT_LIMITS.max_search_queries} literal texts to find "
-            "within one line, each at most "
-            f"{DEFAULT_LIMITS.max_query_length} characters. A line matches if "
-            "it contains any of them, so one call can try alternative "
-            "wordings. Spaces are significant; there is no regular expression "
-            "or query syntax."
-        ),
-    )
+    ],
+    Field(min_length=1, max_length=DEFAULT_LIMITS.max_search_queries),
+]
+_SHA256_PATTERN = r"^[0-9a-f]{64}$"
+
+
+class _SearchRequest(ContractModel):
+    queries: _Queries
     path: str = Field(
         default="",
         strict=True,
@@ -261,22 +254,9 @@ class SearchRequest(ContractModel):
             "recursively."
         ),
     )
-    max_results: Annotated[
-        int, Field(strict=True, ge=1, le=DEFAULT_LIMITS.max_search_results)
-    ] = Field(
-        default=DEFAULT_LIMITS.default_search_results,
-        description=(
-            f"Most matches to return, from 1 to {DEFAULT_LIMITS.max_search_results}."
-        ),
-    )
-    case_sensitive: bool = Field(
-        default=False,
-        strict=True,
-        description="Match letter case exactly when true.",
-    )
 
     @model_validator(mode="after")
-    def validate_literal_queries(self) -> SearchRequest:
+    def validate_queries(self) -> Self:
         """Reject blank or multi-line queries without trimming their spaces.
 
         Returns:
@@ -295,6 +275,46 @@ class SearchRequest(ContractModel):
         return self
 
 
+class PassageSearchRequest(_SearchRequest):
+    """Arguments for ranked passage retrieval."""
+
+    queries: _Queries = Field(
+        description=(
+            f"Send 1 to {DEFAULT_LIMITS.max_search_queries} single-line phrasings or translations, "
+            f"each up to {DEFAULT_LIMITS.max_query_length} characters. Terms match independently."
+        ),
+    )
+
+
+class LiteralSearchRequest(_SearchRequest):
+    """Arguments for literal search with one or more alternative queries."""
+
+    queries: _Queries = Field(
+        strict=True,
+        description=(
+            f"1 to {DEFAULT_LIMITS.max_search_queries} literal texts to find "
+            "within one line, each at most "
+            f"{DEFAULT_LIMITS.max_query_length} characters. A line matches if "
+            "it contains any of them, so one call can try alternative "
+            "wordings. Spaces are significant; there is no regular expression "
+            "or query syntax."
+        ),
+    )
+    max_results: Annotated[
+        int, Field(strict=True, ge=1, le=DEFAULT_LIMITS.max_search_results)
+    ] = Field(
+        default=DEFAULT_LIMITS.default_search_results,
+        description=(
+            f"Most matches to return, from 1 to {DEFAULT_LIMITS.max_search_results}."
+        ),
+    )
+    case_sensitive: bool = Field(
+        default=False,
+        strict=True,
+        description="Match letter case exactly when true.",
+    )
+
+
 class ReadRequest(ContractModel):
     """Arguments for reading a range of lines from one note."""
 
@@ -310,6 +330,12 @@ class ReadRequest(ContractModel):
             f"{DEFAULT_LIMITS.max_read_lines} lines; a range beyond the end of "
             "the note is shortened."
         ),
+    )
+
+    expected_sha256: str | None = Field(
+        default=None,
+        pattern=_SHA256_PATTERN,
+        description="Pass the earlier content_sha256 to reject changed content. Omit for a fresh read.",
     )
 
     @model_validator(mode="after")
@@ -531,7 +557,7 @@ class ProposeEditRequest(ProposalSelection):
     )
     base_sha256: str = Field(
         strict=True,
-        pattern=r"^[0-9a-f]{64}$",
+        pattern=_SHA256_PATTERN,
         description=(
             "The note's `content_sha256` from knowledge_read, "
             "or from the previous proposal result. The edit fails if the note "
@@ -596,7 +622,7 @@ class SearchSkipped(ContractModel):
     )
 
 
-class SearchResult(ContractModel):
+class LiteralSearchResult(ContractModel):
     """Result of a literal search."""
 
     matches: list[SearchMatch] = Field(
@@ -610,6 +636,81 @@ class SearchResult(ContractModel):
     skipped: SearchSkipped = Field(
         default_factory=SearchSkipped,
         description="Counts of skipped notes by reason.",
+    )
+
+
+class LineRange(ContractModel):
+    """An inclusive range of source lines."""
+
+    start_line: StrictPositiveInt = Field(
+        description="First source line, starting at 1."
+    )
+    end_line: StrictPositiveInt = Field(description="Last source line, inclusive.")
+
+
+class SourceLine(ContractModel):
+    """A heading or metadata line outside the numbered excerpt."""
+
+    line: StrictPositiveInt = Field(description="One-based source line.")
+    text: str = Field(description="Heading text or original metadata line.")
+
+
+class PassageExcerpt(LineRange):
+    """A contiguous range of verified source text and its context."""
+
+    text: str = Field(description="Original lines prefixed by line number and a tab.")
+    headings: list[SourceLine] = Field(
+        default_factory=list, description="Enclosing headings outside the excerpt."
+    )
+    omitted: list[LineRange] = Field(
+        default_factory=list,
+        description="Omitted context to check with knowledge_read.",
+    )
+    partial: bool = Field(default=False, description="True when a block is split.")
+    next_heading_line: StrictPositiveInt | None = Field(
+        default=None, description="Line of the following heading, if any."
+    )
+    next_heading: str | None = Field(
+        default=None, description="Following heading when space permits."
+    )
+
+
+class PassageNote(ContractModel):
+    """Selected passages from one version of a note."""
+
+    path: str = Field(description="Root-relative note path.")
+    content_sha256: str = Field(
+        description="Raw file hash to pass as expected_sha256 to knowledge_read."
+    )
+    metadata: list[SourceLine] = Field(
+        default_factory=list, description="Status, tags and dates for context only."
+    )
+    passages: list[PassageExcerpt] = Field(
+        description="Numbered excerpts in this note."
+    )
+
+
+class PassageSearchResult(ContractModel):
+    """Ranked results with source coverage and method."""
+
+    notes: list[PassageNote] = Field(description="Notes grouped in first-hit order.")
+    method: Literal["hybrid", "bm25"] = Field(
+        description="Hybrid combines meaning and keywords. bm25 uses keywords only."
+    )
+    fallback: Literal["semantic_unavailable"] | None = Field(
+        description=(
+            "Set when only keyword ranking ran. Try wording from the source "
+            "language. Null for hybrid."
+        )
+    )
+    coverage: Literal["current", "incomplete"] = Field(
+        description="Incomplete means sources kept changing. Retry later."
+    )
+    skipped: SearchSkipped = Field(
+        description="Counts of eligible sources skipped by reason."
+    )
+    truncated: bool = Field(
+        description="True if a limit dropped candidates from the combined top-ten lists."
     )
 
 

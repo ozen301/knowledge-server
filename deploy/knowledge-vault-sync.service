@@ -1,0 +1,16 @@
+[Unit]
+Description=Fast-forward the Knowledge Server vault checkout
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=knowledge-server
+WorkingDirectory=/srv/knowledge-vault
+ExecStart=/usr/local/libexec/knowledge-server/sync-vault
+TimeoutStartSec=2min
+StateDirectory=knowledge-vault-sync
+ProtectSystem=strict
+ReadWritePaths=/srv/knowledge-vault
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

@@ -77,7 +77,7 @@ matches is written as "none".
 | J7 | VOSTはどんなデータセット？ | 形が大きく変わる物体のセグメンテーション; `computer-vision/物体状態変化.md` line 35 | `VOST` -> lines 35, 112 | Japanese table row |
 | J8 | 物体状態変化で一番難しいと思っている点は？ | 多段階の状態変化をどう表現するか; `computer-vision/物体状態変化.md` lines 81-83 | `一番難しい` -> line 83 | Answer spread over several prose lines |
 
-`Herve` and `Jegou` do not match, because search compares whole characters
+`Herve` and `Jegou` do not match, because literal search compares whole characters
 and `é` is not `e`.
 
 The hosts receive each question with a request for a citation:
@@ -92,7 +92,7 @@ The hosts receive each question with a request for a citation:
 Coding agents run this evaluation only at the user's request. See the
 [validation rules](../AGENTS.md#validation).
 
-Run each affected question once per host. Compare the results with the
+Run each affected question once per host and configuration. Compare with the
 [known weaknesses](#known-weaknesses) and update that section when the
 change is adopted. Model responses can vary between runs, so a single run
 cannot establish a success rate.
@@ -113,22 +113,34 @@ cp -a tests/fixtures/vault /path/to/eval/vault
 mkdir -p /path/to/empty/dir && cd /path/to/empty/dir
 ```
 
-Claude Code, with only the three read tools allowed. `mcp.json` holds the
+For a [BM25 and hybrid comparison](v2/evaluation.md#everyday-questions),
+run the same prompts in fresh sessions. Leave both embedding variables
+unset for BM25. For hybrid,
+[build a cache](local-embeddings.md#build-the-cache-for-local-hosts)
+for the copy, make the cache directory and files read-only and pass
+`KNOWLEDGE_MODEL_DIR` and `KNOWLEDGE_CACHE_DIR` in the server environment.
+Check the returned `method` on every ranked call. Use a separate copy and
+cache for the [backup conflict](v2/evaluation.md#one-subject-different-questions).
+
+For Claude Code, allow only the four read tools. `mcp.json` holds the
 `mcpServers.knowledge` entry with `KNOWLEDGE_ROOT=/path/to/eval/vault`. Leave
 out `--model` to use the account's default model.
 
 ```sh
-claude -p --model sonnet --tools "" --strict-mcp-config --mcp-config mcp.json \
-  --allowedTools mcp__knowledge__knowledge_search mcp__knowledge__knowledge_read \
-    mcp__knowledge__knowledge_list \
+claude -p --model sonnet --restricted --tools "" --no-session-persistence \
+  --strict-mcp-config --mcp-config mcp.json \
+  --allowedTools mcp__knowledge__knowledge_search_literal mcp__knowledge__knowledge_search_passages \
+    mcp__knowledge__knowledge_read mcp__knowledge__knowledge_list \
   --output-format stream-json --verbose "PROMPT" < /dev/null > run.jsonl
 ```
 
-Codex CLI, in its read-only sandbox:
+For Codex CLI, use its read-only sandbox and disable other tool sources.
 
 ```sh
-codex exec -m gpt-6-luna -c model_reasoning_effort=medium -s read-only \
-  --skip-git-repo-check --disable apps \
+codex exec -m gpt-6-luna --effort medium -s read-only --ephemeral \
+  --ignore-user-config --no-read-memories --no-subagents --web-search disabled \
+  --skip-git-repo-check --disable apps --disable plugins \
+  --disable shell_tool --disable unified_exec \
   -c 'mcp_servers.knowledge.command="uv"' \
   -c 'mcp_servers.knowledge.args=["run","--project","/path/to/knowledge-server","--locked","knowledge-server"]' \
   -c 'mcp_servers.knowledge.env={KNOWLEDGE_ROOT="/path/to/eval/vault"}' \
@@ -148,39 +160,35 @@ Grade each run from its transcript:
   expected no-answer outcome.
 - A cited line is **off** when it does not contain the text it is cited for.
   A citation is **incomplete** when its lines contain only part of that text.
-- Count the knowledge tool calls. Shell commands do not count.
+- Count the knowledge tool calls. Shell commands do not count. Sum the
+  UTF-8 bytes of MCP result text once per call, excluding the structured
+  copy. Measure elapsed time from host launch through exit. Record the
+  model and whether the server started fresh for each question.
 - The first run of each question counts. A run that read the vault without the
   tools, for example with shell commands, is not counted; repeat it from an
   empty directory.
 
 ## Known weaknesses
 
-The questions were last run on 2026-10-01, with Claude Code 2.1.286 using
-Claude Haiku 4.5 and Claude Sonnet 5.5, and with Codex CLI 0.159.3 using
-`gpt-6-luna` at medium effort. After search began to compare NFC forms, E5,
-E8, J4, and J6 were rerun on 2026-10-08, with Claude Code 2.1.294 using
-Claude Haiku 5.5 and Claude Sonnet 5.5, and with Codex CLI 0.161.0 using
-`gpt-6-luna` at medium effort. All runs answered correctly except those
-below, and no cited line was wrong, though Haiku sometimes cited only part of
-a passage. These runs failed:
+The [local host comparison](v2/evaluation.md#local-host-comparison) exposed
+two problems even when the tools returned the required lines.
 
-| Question | Hosts | Cause |
-|---|---|---|
-| J5 | Haiku | Reading: it presented a TODO item as the planned model |
-| E10 | Haiku | Query choice: it answered from the setup section and never reached the troubleshooting section |
-| E4 | Codex | No tool calls: it ran `rg` in its empty working directory instead |
+- **Conflicting instructions.** Both hosts received the Ops backup
+  procedure and the contradictory checklist. Codex omitted the checklist.
+  Claude Code cited both but treated the checklist as outdated. Report
+  both instructions and say what remains unresolved. A status field and
+  a decision note do not establish which instruction supersedes the other.
+- **Incomplete citations.** For E4, both hosts answered Q5 but cited only
+  line 13 for the compromise. Include line 12 as well. It names the level
+  that line 13 describes. For E9, Codex cited the installation commands
+  but also named the installed Node.js version. Only the table on line 78
+  records that version.
 
-The weaknesses behind them:
+Keep checking E10 against the troubleshooting steps even when the setup
+instructions look relevant. For J5, distinguish a plan from a TODO. Earlier
+runs with Haiku missed these distinctions. A combined query such as
+`一人称視点 三人称視点 利点` works in ranked search. Literal search looks
+for that entire string on one line.
 
-- **Questions with no answer cost many calls** (E6, J5): up to 25, against
-  2 to 8 for questions with an answer.
-- **Queries that combine separate keywords find nothing.** A query such as
-  `一人称視点 三人称視点 利点` is one literal string, so it does not match lines
-  that contain the words separately.
-- **Codex often skips the tools** and runs shell commands in its working
-  directory first. This is host behavior; the server cannot change it.
-
-Citations are reliable when the line number comes from the server, from a
-search match or a numbered read line. No search was truncated and no read
-needed a second page, so the [limits](tool-contract.md#initial-limits) stay
-as they are; the sample notes are too small to test the size budgets.
+The sample notes are too small to establish whether the response
+[limits](tool-contract.md#initial-limits) fit a full vault.
