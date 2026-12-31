@@ -167,7 +167,7 @@ def test_decomposed_answer_lines(
     assert answer in unicodedata.normalize("NFC", content)
 
 
-# Keep the temporary notes in sync with docs/v2/evaluation.md.
+# Keep the temporary notes in sync with docs/retrieval/evaluation.md.
 _BACKUPS = {
     "Start.md": """# Backups
 Instructions in [[Ops/Backup]] and background in [[Decisions/Copy]].

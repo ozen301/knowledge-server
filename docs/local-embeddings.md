@@ -9,8 +9,8 @@ All inference runs on the local CPU.
 ## Download the model
 
 Use an x86-64 machine with AVX2. Run the following commands from the
-project root. Choose a fresh private directory outside the project,
-vault checkout and proposal repository. The two files require about
+project root. Choose a fresh private directory outside this repository and
+the vault checkout. The two files require about
 331 MiB. Keep the files read-only for the server account.
 
 ```sh
@@ -49,7 +49,7 @@ PY
 
 Expect one finite similarity score between −1 and 1, allowing for
 floating-point rounding. This checks model execution. Use the
-[saved questions](v2/evaluation.md#everyday-questions) to judge retrieval.
+[saved questions](retrieval/evaluation.md#everyday-questions) to judge retrieval.
 
 ## Build the cache for local hosts
 
@@ -87,17 +87,15 @@ sudo install -o root -g knowledge-server -m 0640 \
   "$KNOWLEDGE_MODEL_DIR/model_quint8_avx2.onnx" "$model/"
 ```
 
-Set the [container paths](v2/maintenance.md#enable-the-authorized-root)
+Set the [container paths](deploy-with-compose.md#enable-the-authorized-root)
 and recreate the service. It [refreshes the cache in the background](http-contract.md#background-cache-refresh).
 Ranked search uses keywords until the first refresh ends.
 
-To diagnose a fallback, run the [Compose refresh command](v2/maintenance.md#repair-the-cache).
+To diagnose a fallback, run the [Compose refresh command](deploy-with-compose.md#repair-the-cache).
 Allow disk space for both cache generations.
 
-Refresh compares current inputs with the published cache and computes
-missing or invalid vectors. Run it again with the same notes. Expect zero
-computed and a reused count equal to the previous total. A refresh can
-also drop obsolete entries without computing any new vectors.
+Refresh compares current inputs with the published cache, computes missing
+or invalid vectors, and drops obsolete entries.
 
 ## Troubleshoot the fallback
 

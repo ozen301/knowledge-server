@@ -14,7 +14,7 @@ Read the relevant guidance before starting a task.
 | Design, implement, or review code | [Engineering principles](docs/development/engineering-principles.md) |
 | Change tool behavior, schemas, limits, or errors | [Tool contract](docs/tool-contract.md) |
 | Change HTTP configuration, access, request handling, or logging | [HTTP contract](docs/http-contract.md) |
-| Change retrieval behavior | [How to check a retrieval change](docs/sample-notes.md#check-a-retrieval-change) |
+| Change retrieval behavior | [Retrieval design](docs/retrieval/design.md) and [how to check a retrieval change](docs/sample-notes.md#check-a-retrieval-change) |
 | Upgrade the MCP SDK or change tool registration | [MCP adapter](docs/architecture.md#mcp-adapter) and [when to revisit internal SDK classes](docs/design-decisions.md#existing-implementation-choices) |
 | Change architecture or safeguards | [Architecture overview](docs/architecture.md) and [design decisions](docs/design-decisions.md) |
 | Plan or select work | [Roadmap](docs/roadmap.md) |
@@ -122,9 +122,9 @@ for features and behavior changes, including bug fixes.
   files against this manifest, and its tests are in `tests/test_http.py`.
 - After code or configuration changes, run `make check` from the repository
   root. It stops at the first failure, so fix the problem and run it again
-  until every check passes. See [Development](README.md#development) for
-  prerequisites and individual checks. Repeat checks only after changes or
-  when investigating a failure.
+  until every check passes. See [Development](README.md#development) and the
+  [Makefile](Makefile) for prerequisites and individual checks. Repeat checks
+  only after changes or when investigating a failure.
 - CI runs `make check` automatically on pushes to `main`. For another
   pushed branch, start the workflow on request from the Actions tab or with
   `gh workflow run check.yml --ref <branch>`. Validate unpushed work locally.

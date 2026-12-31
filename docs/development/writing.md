@@ -30,14 +30,19 @@ names a host needs in its allowlist. Omit retired names and rename
 instructions. Keep migration steps only while someone needs to act on
 them.
 
-- The [contracts](../../README.md#specifications) specify exact behavior.
+- The [tool](../tool-contract.md) and [HTTP](../http-contract.md) contracts
+  specify exact behavior.
 - The [architecture overview](../architecture.md) describes the components and
   how they work together.
 - The [design decisions](../design-decisions.md) explain why the project
   adopted a design and which risks the vault owner accepts. Include a
   limitation here when it explains a decision or an accepted risk.
-- The [guides](../../README.md#guides) give procedures and operational caveats,
-  including limitations that affect the reader's next steps.
+- The retrieval documents ([design](../retrieval/design.md),
+  [evaluation](../retrieval/evaluation.md), and
+  [alternatives](../retrieval/research.md)) explain how search works and why,
+  with the measurements and alternatives behind it.
+- The [guides](../../README.md#guides) give procedures and operational
+  caveats, including limitations that affect the reader's next steps.
 - The [roadmap](../roadmap.md) defines planned work as tasks. Remove each task
   once it is complete.
 

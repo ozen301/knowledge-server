@@ -1,5 +1,8 @@
 # Engineering principles
 
+Apply these principles when you design, implement or review a change to the
+server.
+
 ## Make complexity earn its place
 
 Start with the simplest design that meets the contracts, including their

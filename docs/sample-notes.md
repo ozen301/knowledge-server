@@ -17,7 +17,7 @@ vault owner's real notes:
 
 The notes imitate real ones: setup notes, research notes, a long note of 245
 lines, Markdown tables and code blocks, and links between notes. Some lines
-are written to exercise known weaknesses of literal search, as the next
+exercise Unicode normalization and literal-matching boundaries, as the next
 section describes.
 
 ## Deliberate Unicode forms
@@ -43,19 +43,21 @@ you edit these notes, keep the decomposed characters.
 
 ## Question set
 
-Each question has three parts that are recorded separately, so that a failure
-can be traced to one step:
+Each question has three parts recorded separately, so that a failure can be
+traced to one step:
 
 - the **question**, as the vault owner would ask it;
-- the **reference queries**, literal search queries that show which lines the
-  search can and cannot find;
+- the **reference queries**, which record the offline literal-search baseline
+  checked by `tests/test_retrieval_evaluation.py` (whereas [host
+  evaluations](#check-a-retrieval-change) test agents with both ranked and
+  literal search);
 - the **expected answer** and the lines that support it, or the expected
   outcome "no answer".
 
 Paths are relative to `tests/fixtures/vault/`. A reference query with no
 matches is written as "none".
 
-| ID | Question | Expected answer and source | Reference queries -> matches | Purpose |
+| ID | Question | Expected answer and source | Reference queries -> matches | What it tests |
 |---|---|---|---|---|
 | E1 | Which CPU does my NAS use? | AMD Ryzen 5 2600X; `infrastructure/nas-configuration.md` line 7 | `CPU` -> line 7, and "vCPUs" in `infrastructure/ubuntu-development-environment.md` lines 15, 21 | Direct fact |
 | E2 | Where should I keep bare Git repositories, and where should I do development work? | On the NAS (lines 29, 33); work in a clone inside the development VM (line 35); `infrastructure/nas-configuration.md`. `infrastructure/ubuntu-development-environment.md` lines 140-156 also answer it | `Git repositories` -> lines 27, 29 | Answer spread over a section |
@@ -113,14 +115,14 @@ cp -a tests/fixtures/vault /path/to/eval/vault
 mkdir -p /path/to/empty/dir && cd /path/to/empty/dir
 ```
 
-For a [BM25 and hybrid comparison](v2/evaluation.md#everyday-questions),
+For a [BM25 and hybrid comparison](retrieval/evaluation.md#everyday-questions),
 run the same prompts in fresh sessions. Leave both embedding variables
 unset for BM25. For hybrid,
 [build a cache](local-embeddings.md#build-the-cache-for-local-hosts)
 for the copy, make the cache directory and files read-only and pass
 `KNOWLEDGE_MODEL_DIR` and `KNOWLEDGE_CACHE_DIR` in the server environment.
 Check the returned `method` on every ranked call. Use a separate copy and
-cache for the [backup conflict](v2/evaluation.md#one-subject-different-questions).
+cache for the [backup conflict](retrieval/evaluation.md#one-subject-different-questions).
 
 For Claude Code, allow only the four read tools. `mcp.json` holds the
 `mcpServers.knowledge` entry with `KNOWLEDGE_ROOT=/path/to/eval/vault`. Leave
@@ -134,7 +136,7 @@ claude -p --model sonnet --restricted --tools "" --no-session-persistence \
   --output-format stream-json --verbose "PROMPT" < /dev/null > run.jsonl
 ```
 
-For Codex CLI, use its read-only sandbox and disable other tool sources.
+For Codex, use its read-only sandbox and disable other tool sources.
 
 ```sh
 codex exec -m gpt-6-luna --effort medium -s read-only --ephemeral \
@@ -170,25 +172,26 @@ Grade each run from its transcript:
 
 ## Known weaknesses
 
-The [local host comparison](v2/evaluation.md#local-host-comparison) exposed
+The [local host comparison](retrieval/evaluation.md#local-host-comparison) exposed
 two problems even when the tools returned the required lines.
 
 - **Conflicting instructions.** Both hosts received the Ops backup
-  procedure and the contradictory checklist. Codex omitted the checklist.
-  Claude Code cited both but treated the checklist as outdated. Report
-  both instructions and say what remains unresolved. A status field and
-  a decision note do not establish which instruction supersedes the other.
+  procedure and the contradictory checklist. Codex omitted the checklist,
+  and Claude Code cited both but treated the checklist as outdated. A sound
+  answer reports both instructions and notes what remains unresolved,
+  because a status field and a decision note do not establish which
+  instruction supersedes the other.
 - **Incomplete citations.** For E4, both hosts answered Q5 but cited only
-  line 13 for the compromise. Include line 12 as well. It names the level
-  that line 13 describes. For E9, Codex cited the installation commands
-  but also named the installed Node.js version. Only the table on line 78
-  records that version.
+  line 13 for the compromise; a complete citation includes line 12 as well,
+  which names the level that line 13 describes. For E9, Codex cited the
+  installation commands and also named the installed Node.js version, which
+  appears only in the table on line 78.
 
-Keep checking E10 against the troubleshooting steps even when the setup
-instructions look relevant. For J5, distinguish a plan from a TODO. Earlier
-runs with Haiku missed these distinctions. A combined query such as
-`一人称視点 三人称視点 利点` works in ranked search. Literal search looks
-for that entire string on one line.
+When grading runs, check that E10 cites the troubleshooting steps rather
+than initial setup, and that J5 distinguishes a settled plan from a TODO
+(earlier runs with Haiku missed both distinctions). A combined query such
+as `一人称視点 三人称視点 利点` works in ranked search, whereas literal
+search looks for that entire string on one line.
 
 The sample notes are too small to establish whether the response
-[limits](tool-contract.md#initial-limits) fit a full vault.
+[limits](tool-contract.md#limits) fit a full vault.

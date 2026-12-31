@@ -1,9 +1,7 @@
-# Knowledge Server
+# Glossary
 
 This glossary defines the project's terms for the note collection, its
 synchronized copies, write proposals, and the vault owner's role.
-
-## Language
 
 **Knowledge vault**:
 The vault owner's authoritative collection of Markdown notes, versioned with

@@ -1,25 +1,21 @@
 # Architecture overview
 
-This document explains what the parts of knowledge-server do and how they work
+This document explains what the parts of Knowledge Server do and how they work
 together. It is an introduction for developers who are new to the code. The
 [tool contract](tool-contract.md) defines the exact behavior. Terms such as
 "local vault checkout" are defined in the [glossary](../GLOSSARY.md).
 
 ## What the server does
 
-knowledge-server lets an AI agent use a personal collection of Markdown notes.
+Knowledge Server lets an AI agent use a personal collection of Markdown notes.
 The agent's host application (the MCP host) starts the server and calls its
 tools. The agent can search for a phrase, find ranked passages,
 read a range of lines from a note, and list a directory. Results name
 notes and directories by their path in the vault, so the agent can cite its source.
 
-The server reads notes from the local vault checkout. It never changes a
-note, never searches Git history, and never runs code or follows links found
-inside a note. Note text is data that the server returns, not instructions
-for the server. Over HTTP, when its configuration enables them, three more
-tools let an agent propose a new note or an edit, and list the pending
-proposals. Each proposal is a Git branch of the vault remote, which the vault
-owner reviews and merges into `main`.
+By default, read tools inspect the current files in the local vault checkout
+rather than Git history, and treat note contents as inert text rather than
+code to run or links to fetch.
 
 ## The big picture
 
@@ -82,7 +78,7 @@ it names each rejected argument and its accepted values and follows the
 limits automatically.
 
 `core/limits.py` holds every resource limit in `Limits`; `DEFAULT_LIMITS` has
-the [contract values](tool-contract.md#initial-limits). Core operations
+the [contract values](tool-contract.md#limits). Core operations
 accept a `Limits` argument, so tests can use small limits instead of large
 test files.
 
@@ -195,14 +191,14 @@ A ranked search can wait up to 25 seconds for the model. Two threads of
 its own keep these waits away from the threads that serve other tools.
 
 `core/passages.py` divides a note into [Markdown
-sections](v2/design.md#markdown-passages). Each passage identifies a
+sections](tool-contract.md#markdown-sections). Each passage identifies a
 path, a hash of the raw bytes and an inclusive line range. It also
 locates the title, metadata, ancestor headings and nearby context
 so callers can tell which context lies outside the section.
 
 `core/passage_scan.py` scans the requested file or directory and lets
 the caller select passages. It checks the whole scope again, even for
-an empty selection. A new note could change the answer. If paths,
+an empty selection, because a new note could change the answer. If paths,
 hashes or skipped sources change, it discards the selection and tries
 once more within the same limits. A second change yields incomplete
 coverage and no passages. Verified lines come from the load that
@@ -216,15 +212,13 @@ source ranges and context into the ranked result's JSON byte limit.
 
 An embedding is a vector that represents the meaning of a text. Passages
 and queries with similar meanings have vectors with a high dot product.
-Both launchers read the optional
-[model and cache directories](tool-contract.md#local-embeddings) and pass
-them to ranked search as `LocalEmbeddings`.
+Both launchers read the
+[model and cache directories](tool-contract.md#local-embeddings) when
+configured and pass them to ranked search as `LocalEmbeddings`.
 
 - `core/embedding_inputs.py` splits a section into pieces that fit the
   model, using the same Markdown blocks as excerpt selection. It records
   the source span of each piece separately from repeated heading context.
-  Line numbers start at one. Character offsets start at zero and exclude
-  the end position.
 - `core/embeddings.py` verifies the pinned files, runs Granite on the CPU
   and scores normalized vectors with NumPy. An input key identifies the
   model configuration and the exact input text.
@@ -328,12 +322,12 @@ The code is in `adapter/`:
   all other diagnostics, which could contain tokens, headers, queries, or
   note text.
 
-[Compose](v2/maintenance.md) runs the locked HTTP image. The application
+[Compose](deploy-with-compose.md) runs the locked HTTP image. The application
 can rebuild its temporary Git repository from the read-only checkout
 and remote branches. The vector cache survives replacement in a named
 volume. The host timer runs `deploy/sync-vault` as the checkout owner.
 It records the time of the last verified pull independently of application
-health. The [tunnel connector](v2/maintenance.md#connect-the-tunnel) runs
+health. The [tunnel connector](deploy-with-compose.md#connect-the-tunnel) runs
 outside this Compose project and can serve other services.
 
 ## Trust boundaries

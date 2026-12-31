@@ -1,15 +1,16 @@
 # Use with local MCP hosts
 
-This guide explains how to connect knowledge-server to a local MCP host, such
-as Claude Code or Codex CLI, over stdio. Its last section, [how the tools
+This guide explains how to connect Knowledge Server to a local MCP host, such
+as Claude Code or Codex, over stdio. Its last section, [how the tools
 behave](#how-the-tools-behave), applies to every client. The
 [README](../README.md#quick-start) has the short version, and the [tool
 contract](tool-contract.md) defines the exact tool behavior.
 
 The MCP host starts the server as a subprocess and talks to it over stdin and
 stdout; you do not start it yourself. Web clients such as ChatGPT use the same
-tools through a separate, protected HTTP service; the [guide for web
-clients](use-with-web-clients.md) sets it up and operates it.
+tools through a separate, protected HTTP service; the
+[Compose](deploy-with-compose.md) and [web client](use-with-web-clients.md)
+guides cover that setup.
 
 ## Requirements
 
@@ -55,7 +56,7 @@ the prefix `mcp__knowledge__`, for example
 
 To remove the server: `claude mcp remove --scope user knowledge`.
 
-## Register with Codex CLI
+## Register with Codex
 
 ```sh
 codex mcp add knowledge \
@@ -135,14 +136,15 @@ If the command works by hand but not in the host:
   (any letter case) in non-hidden directories. They exclude hidden names that
   start with `.`, such as `.git` and `.obsidian`, symlinks, special files, and
   other file types. Git ignore rules do not hide a note.
-- **Questions.** `knowledge_search_passages` ranks Markdown sections by
-  meaning and by keywords once you [set up hybrid
-  search](local-embeddings.md). The `method` field is then `hybrid`.
-  Otherwise it is `bm25`, and only keywords count, so use the wording and
-  language of the notes. Send up to five phrasings or translations
-  together. Check numbered evidence and omitted context before answering.
-  Retry incomplete coverage later. For follow-up reads, pass the note's
-  `content_sha256` as `expected_sha256`. On `STALE_CONTENT`, search again.
+- **Questions.** With [hybrid search](local-embeddings.md) configured,
+  `knowledge_search_passages` ranks Markdown sections by meaning and keywords
+  and reports `method: "hybrid"`. If embeddings are not configured, are
+  unavailable, or time out, it falls back to `method: "bm25"` and matches
+  only keywords in the wording and language of the notes. Agents can send up
+  to five phrasings or translations in one call, check numbered evidence and
+  omitted context before answering, and retry later on incomplete coverage.
+  On follow-up reads, agents pass `content_sha256` as `expected_sha256` and
+  search again if `STALE_CONTENT` reports an edit.
 - **Literal search.** `knowledge_search_literal` finds lines containing text
   exactly, ignoring letter case unless the caller asks otherwise. It does not
   split words, rank results, or find synonyms, so an agent tries several
@@ -158,4 +160,4 @@ If the command works by hand but not in the host:
   literal search returns at most 50 matches (20 by default) in 10 seconds.
   Ranked search allows 30 seconds and 32 KiB of compact JSON. A read returns
   at most 200 lines and 32 KiB of line text, excluding number prefixes. The
-  [contract](tool-contract.md#initial-limits) lists every limit.
+  [contract](tool-contract.md#limits) lists every limit.

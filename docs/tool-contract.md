@@ -1,11 +1,11 @@
 # Tool contract
 
-Status: agreed implementation contract. This document specifies the four
-read tools, the three [proposal tools](#write-proposals), their limits, and
-their errors. Changes should update this document and the corresponding tests
-together. The protected [HTTP entry point](http-contract.md) serves the read
-tools with the same behavior and, when its configuration enables them, the
-proposal tools. Stdio serves only the read tools.
+This document specifies the four read tools, the three
+[proposal tools](#write-proposals), their limits, and their errors. Changes
+should update this document and the corresponding tests together. The
+protected [HTTP entry point](http-contract.md) serves the read tools with the
+same behavior and, when its configuration enables them, the proposal tools.
+Stdio serves only the read tools.
 
 ## Configuration and common policy
 
@@ -82,7 +82,7 @@ files. Ranked search [falls back to BM25](#knowledge_search_passages)
 without them. The server never downloads models. Only a
 [cache refresh](#cache-refresh) writes the cache.
 
-Local inference uses the [pinned Granite 311M R2 U8 files](v2/evaluation.md#repeat-the-model-trial)
+Local inference uses the [pinned Granite 311M R2 U8 files](retrieval/evaluation.md#repeat-the-model-trial)
 on CPU. Verify the model and tokenizer before loading. Use the first
 token of the last hidden layer without a prompt prefix. Normalize each
 768-dimensional float32 vector to unit length and score by dot product.
@@ -90,12 +90,14 @@ Reject invalid shapes, nonfinite values and zero norms. Never expose
 runtime diagnostics, paths, queries or note text in errors or logs.
 
 Measure complete inputs including special tokens without padding or
-truncation. Fit passages to 256 tokens using the
-[source splitting rules](v2/design.md#markdown-passages). Preserve
-decoded body text in order with exact line and character offsets.
-Shorten repeated context before splitting the body. Reject an input
-that cannot fit. Keep a query intact within the model's 32,768-token
-limit.
+truncation. A passage input holds one [Markdown section](#markdown-sections),
+with the note title and the section's own and enclosing headings repeated as
+context where they fit. Limit it to 256 tokens. If a section is too long,
+split it between Markdown blocks (such as paragraphs, lists, tables and
+fenced code), then between whole lines, then within a single line. Preserve
+decoded body text in order with exact line and character offsets. Shorten
+repeated context before splitting the body. Reject an input that cannot fit.
+Keep a query intact within the model's 32,768-token limit.
 
 Each process loads the model on first use and shares one session between
 ranked searches and any background refresh. Run one inference at a time.
@@ -107,9 +109,16 @@ If loading fails, the next request tries again.
 
 Only passage vectors, hashes of exact inputs, the embedding configuration
 fingerprint and cache format version may persist in a retrieval cache.
-Follow the [reuse rules](v2/design.md#what-may-persist). Keep paths,
-headings, source text, queries and query vectors out of persistent state.
-The checkout determines visibility and citations. No tool writes this cache.
+Keep paths, headings, source text, queries and query vectors out of
+persistent state, and never log cache contents. The checkout determines
+visibility and citations. No tool writes this cache.
+
+Key each vector by a hash of the configuration fingerprint and the exact
+input text. The fingerprint covers the model file, precision, tokenizer,
+input and context templates, pooling, normalization, dimensions and the
+versions of the inference libraries. A change to any of them makes every
+stored vector unusable. Identical inputs share one vector, whatever their
+location in the vault.
 
 ### Cache refresh
 
@@ -138,12 +147,12 @@ number of vectors computed and reused. The HTTP server
   A search reads one published file for its whole request, including the
   retry.
 
-## Initial limits
+## Limits
 
 These values are enforced. Tests may inject smaller limits to exercise
 boundaries without large or slow fixtures.
 
-| Setting | Initial value |
+| Setting | Value |
 |---|---|
 | Maximum readable/searchable file size | 1 MiB |
 | Maximum queries per search | 5 |
@@ -303,6 +312,8 @@ For example, with `L = 10`, the line `abcdefghijklmnop` and the query `h`
 give `defghijklm`; the query `b` gives `abcdefghij`; the query `o` gives
 `ghijklmnop`.
 
+#### Execution and budgets
+
 Count a discovered file that disappears or becomes inaccessible before it can
 be read as `unreadable`. A subdirectory that cannot be scanned also counts as
 one `unreadable` item, because the notes in it could not be searched. An
@@ -363,7 +374,7 @@ restrictions, skip counts and explicit target errors are the same as for
 Use literal search for exact punctuation or spelling.
 
 - Build one in-memory SQLite FTS5 index per attempt over the current
-  [Markdown sections](v2/design.md#markdown-passages), including titles
+  [Markdown sections](#markdown-sections), including titles
   and ancestor headings. Index a frontmatter title by its value. Keep
   the field name in the preamble only. Normalize to NFC for matching. Use overlapping
   character pairs in Japanese and Chinese runs and retain isolated
@@ -430,6 +441,31 @@ Keep a line pointer when the next heading text cannot fit. Preserve whole
 lines. Set `truncated` if a count or byte limit drops distinct candidates
 from the combined lists of up to ten hits per method and query. Omitted
 context alone does not imply truncation.
+
+#### Markdown sections
+
+Ranked search and the embedding cache divide each note into sections at its
+headings. The [line rules](#configuration-and-common-policy) of the read
+tools apply.
+
+- **Headings.** A heading is one to six `#` characters followed by a space, a
+  tab or the end of the line. Ignore `#` lines inside frontmatter and fenced
+  code. A fence is three or more backticks or tildes. Headings and fences may
+  have up to three leading spaces. Other markup, including underlined
+  headings, is ordinary text.
+- **Sections.** A section starts at its heading and ends before the next
+  heading at any level. Any nonblank text before the first heading forms a
+  section of its own, the preamble. A note without headings is all preamble.
+  A heading with child headings but no text of its own is not a section and
+  appears only as an ancestor of its children. A heading without children is a
+  section even if it has no text. Identify repeated headings by line.
+- **Frontmatter.** Recognize it only at the start of a note, between a line of
+  `---` and a line of `---` or `...`. It must contain at least one top-level
+  field. Comments, blank lines and indented or list continuations of fields
+  may also appear. With any other text in the block, treat the block as
+  ordinary Markdown. Frontmatter is part of the preamble and stays searchable.
+- **Title.** Use a single-line `title` field in the frontmatter. Otherwise use
+  the first level-one heading, if there is one.
 
 ### knowledge_read
 
@@ -559,7 +595,7 @@ the commits in a bare repository of its own and pushes them to the vault remote.
   `NOT_A_DIRECTORY`.
 - **Text.** No text argument may contain NUL, CR, or U+FEFF; LF is the only
   line break, and a new note can never start with BOM bytes. Text beyond the
-  [write-text limit](#initial-limits) or containing these characters returns
+  [write-text limit](#limits) or containing these characters returns
   `INVALID_ARGUMENT`.
 - **Size.** The bytes written, including a BOM, must fit the readable file
   size limit, so that every proposal stays within the limit of the read
@@ -571,7 +607,7 @@ the commits in a bare repository of its own and pushes them to the vault remote.
   branch tip is still the one that it started from. Otherwise the result is
   `ALREADY_EXISTS` for a new branch and `STALE_CONTENT` for a revision. Any
   other failure of Git or the vault remote, including the [Git
-  limits](#initial-limits), returns `GIT_FAILED`. A tool returns its result only
+  limits](#limits), returns `GIT_FAILED`. A tool returns its result only
   after the push succeeds. If the connection fails during a push, the remote may
   still have accepted it. Follow the [recovery checks](#recover-after-an-uncertain-push)
   before retrying.
@@ -637,7 +673,7 @@ Edit = {old: str, new: str}
   `STALE_CONTENT`. The tool loads the note with the size and encoding checks
   of a read, so an oversized or invalid note returns `FILE_TOO_LARGE` or
   `INVALID_ENCODING`.
-- `edits` holds 1 to the [edit limit](#initial-limits) of edits. Each `old`
+- `edits` holds 1 to the [edit limit](#limits) of edits. Each `old`
   is non-empty; `new` may be empty, which deletes `old`.
 - The edits apply in order to the note's decoded text, as the read tools see
   it: without a BOM and with CRLF normalized to LF. A note without a final
@@ -673,7 +709,7 @@ the tip outside that ancestry, so the original paths can still appear.
 Exclude paths outside the root, entries hidden by the path policy
 (including symlinks and non-Markdown files) and branches whose names do
 not match the pattern. A listing that scans more branches and changed paths than the
-[listing limit](#initial-limits) returns `DIRECTORY_LIMIT_EXCEEDED`.
+[listing limit](#limits) returns `DIRECTORY_LIMIT_EXCEEDED`.
 
 #### Recover after an uncertain push
 

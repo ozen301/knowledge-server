@@ -1,11 +1,10 @@
 # HTTP contract
 
-Status: implementation contract for this checkout. This document specifies
-the protected HTTP entry point, `knowledge-server-http`: its configuration, launch modes,
-request checks, assertion and key rules, and logging.
-`tests/test_http.py` checks it offline. The [design
-decisions](design-decisions.md#why-this-remote-route) explain the route that
-it serves, and the [Compose guide](v2/maintenance.md) installs
+This document specifies the protected HTTP entry point,
+`knowledge-server-http`: its configuration, launch modes, request checks,
+assertion and key rules, and logging. `tests/test_http.py` checks it offline.
+The [design decisions](design-decisions.md#why-this-remote-route) explain the
+route that it serves, and the [Compose guide](deploy-with-compose.md) installs
 and runs it. The [tool contract](tool-contract.md) defines the tools
 themselves.
 
@@ -145,7 +144,7 @@ Fetches and pushes over HTTPS check the Git service's certificate against the
 system's trusted certificates. They authenticate with the user name and access
 token in `/etc/knowledge-server/vault-remote-credentials`, which holds two
 lines in Git's credential format, `username=<user>` and `password=<token>`, as
-the [guide for web clients](use-with-web-clients.md#vault-remote-over-https)
+the [Compose guide](deploy-with-compose.md#vault-remote-over-https)
 describes. A Git credential helper passes the file to Git only for the
 `vault_remote` URL and paths below it, and HTTPS operations do not follow
 redirects, so no other host or repository receives the token. The helper
@@ -203,11 +202,11 @@ Only authorized requests take one of the 32 places and have their body read,
 so unauthenticated requests cannot take capacity from the vault owner. The
 SDK receives the complete body and never buffers more than the limit. The
 bounds cannot stop a filesystem call that a worker thread has already
-started: the [tool limits](tool-contract.md#initial-limits) bound that
+started: the [tool limits](tool-contract.md#limits) bound that
 work, and search keeps its own deadline.
 
 Reasons for the values: a read request is a few KiB, a write request at the
-[write-text limit](tool-contract.md#initial-limits) fits unless the client
+[write-text limit](tool-contract.md#limits) fits unless the client
 escapes most of its characters, and 1 MiB leaves room for client metadata. A
 body crosses loopback in milliseconds, so 10 seconds still frees a stalled
 request's place. The SDK answers an authorized GET to `/mcp` with 405, so no

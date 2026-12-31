@@ -1,6 +1,6 @@
 # Use with web clients
 
-Use the [Compose guide](v2/maintenance.md) to install and operate the HTTP
+Use the [Compose guide](deploy-with-compose.md) to install and operate the HTTP
 service. This guide covers Cloudflare Access, client connections and
 proposal review. The [HTTP contract](http-contract.md) defines the server
 checks. The [tool guide](use-with-local-hosts.md#how-the-tools-behave)
@@ -64,68 +64,24 @@ published route only after the server runs with the owner subject.
 ### Set up write proposals
 
 The checkout uses HTTPS for synchronization even when proposals are off.
-Use a read-only token for sync alone. To allow proposals, grant repository
-write access and set `vault_remote` to the exact HTTPS clone URL without
-credentials. To disable proposals, remove that setting and restrict the
-token to reads. After changing settings, [recreate the server](v2/maintenance.md#change-settings)
-and [check client tool access](#check-client-tool-access).
+Set up `/etc/knowledge-server/vault-remote-credentials` as described in
+[Vault remote over HTTPS](deploy-with-compose.md#vault-remote-over-https),
+using a read-only token for sync alone. To allow proposals, grant repository
+write access to the token and set `vault_remote` to the exact HTTPS clone URL
+without credentials. To disable proposals, remove that setting and restrict the
+token to reads. After changing settings,
+[recreate the server](deploy-with-compose.md#change-settings) and
+[check client tool access](#check-client-tool-access).
 
 Before moving the remote, transfer outstanding `proposal/*` branches and
 verify them. Update the checkout's origin, URL-specific credential helper,
 credential file and server configuration together while sync and the
 server are stopped.
 
-#### Vault remote over HTTPS
-
-Both the host and container must reach the Git service over HTTPS and
-trust its certificate. Test proposal access from the container with a
-disposable repository during staging.
-
-1. Create an access token for the server. In Forgejo, open **Settings ->
-   Applications** and generate a token. Under repository access, choose
-   **Specific repositories** and select the vault remote; otherwise the
-   token can reach other repositories on your account. Grant only the
-   permissions described above.
-2. Store your user name on the Git service and the token in a file that
-   only the service account can read:
-
-   ```sh
-   # First installation only. For rotation, edit the existing file.
-   sudo install -m 600 -o knowledge-server -g knowledge-server /dev/null \
-     /etc/knowledge-server/vault-remote-credentials
-   sudoedit /etc/knowledge-server/vault-remote-credentials
-   ```
-
-   Enter two lines, in Git's credential format:
-
-   ```text
-   username=<git-user>
-   password=<token>
-   ```
-
-   `sudoedit` keeps the file's owner and mode. Do not give the token on a
-   command line, where the shell history can keep it.
-3. Check that the service account can reach the vault remote with the file
-   and the Git settings that the server uses:
-
-   ```sh
-   sudo -u knowledge-server env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-     git -C / -c http.followRedirects=false \
-     -c 'credential.https://<git-host>/<path-to-vault.git>.helper=!f() { test "$1" = get && cat /etc/knowledge-server/vault-remote-credentials; }; f' \
-     ls-remote 'https://<git-host>/<path-to-vault.git>' main
-   ```
-
-   Use the same URL in both places. Expect one line with a commit ID and
-   `refs/heads/main`. An error means that the file, the token, or the URL is
-   wrong; a redirect, for example after a repository rename, also fails, so
-   use the URL that the redirect names. The check shows only that the server
-   can read the vault remote; the test note in [Connect
-   ChatGPT](#connect-chatgpt) shows that it can push.
-
 ### Configure the tunnel route
 
 Add the route to the tunnel whose [connector runs on the server's
-host](v2/maintenance.md#connect-the-tunnel).
+host](deploy-with-compose.md#connect-the-tunnel).
 
 1. In the tunnel's published route for the MCP hostname, set the service to
    `http://127.0.0.1:8000`. Under **Additional application settings -> HTTP
@@ -225,7 +181,7 @@ Claude.ai instructions.
 ### Synchronization
 
 The next tool call sees pulled files even if the vector cache has not
-caught up. Check the [timer and last successful pull](v2/maintenance.md#check-the-service).
+caught up. Check the [timer and last successful pull](deploy-with-compose.md#check-the-service).
 If freshness is in doubt, pause new proposals. Each new branch
 starts at the checkout's commit.
 
@@ -245,8 +201,8 @@ sudo -u knowledge-server git -C /srv/knowledge-vault rev-list --left-right --cou
 The first count is local-only commits and the second is upstream-only
 commits. Preserve any local work, including untracked files. Files that Git
 ignores, marked `!!`, also stop the sync job, because a pull can overwrite
-them. Move them out of the checkout. If the first count is nonzero, have the
-owner reconcile the histories before resuming sync. For a clean checkout
+them. Move them out of the checkout. If the first count is nonzero, reconcile the histories in a separate working
+clone before resuming sync. For a clean checkout
 with only upstream changes, run
 `sudo systemctl start knowledge-vault-sync.service`. Repeat the comparison.
 Expect two zeros and a clean working tree before running
@@ -368,7 +324,7 @@ before repeating the write. A repair to the service does not undo a push.
 | Symptom | Check |
 |---|---|
 | `startup category=...` | Check the [log category](http-contract.md#logging). For `writable-root`, verify the read-only checkout mount. For `configuration`, check the [launch settings](http-contract.md#launch-configuration). For `vault-remote`, check the checkout's Git history, permissions and free space on the container's temporary filesystem. |
-| A proposal tool returns `GIT_FAILED` | Check [HTTPS access](#vault-remote-over-https), token write permission and free space on tmpfs. If the temporary repository is damaged, [recreate the server](v2/maintenance.md#change-settings) and compare proposal listings with the remote. |
+| A proposal tool returns `GIT_FAILED` | Check [HTTPS access](deploy-with-compose.md#vault-remote-over-https), token write permission and free space on tmpfs. If the temporary repository is damaged, [recreate the server](deploy-with-compose.md#change-settings) and compare proposal listings with the remote. |
 | Ranked search returns `bm25` unexpectedly | Check the [model and cache](local-embeddings.md#troubleshoot-the-fallback). A 200 response can also carry a tool error. Inspect the result privately. |
 | 401 with `event category=key-fetch-failed` | The container cannot reach `https://<team>.cloudflareaccess.com`. After a failure, the server waits 30 seconds before it fetches again. |
 | 401 with only `event category=assertion-rejected` | `team_domain`, `audience`, or `owner_subject` does not match the Access application, or another identity sent the request. |
@@ -382,7 +338,7 @@ before repeating the write. A repair to the service does not undo a push.
 Check `docker compose ps` and `journalctl -t knowledge-server` for further
 diagnostics. Keep logs private.
 
-**Check without real notes.** Use the isolated [synthetic installation](v2/maintenance.md#prepare-the-host)
+**Check without real notes.** Use the isolated [synthetic installation](deploy-with-compose.md#prepare-the-host)
 with the bundled sample notes. Ask the client "Which CPU does my NAS use?
 Cite the note and line." Expect "AMD Ryzen 5 2600X", citing
 `infrastructure/nas-configuration.md`, line 7.

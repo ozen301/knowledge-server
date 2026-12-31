@@ -1,6 +1,6 @@
 # Design decisions
 
-This document explains why knowledge-server works as it does: its goal, the
+This document explains why Knowledge Server works as it does: its goal, the
 decisions to preserve, the remote route for web clients, and its trust
 boundary. The [architecture overview](architecture.md) describes the
 components, the [tool contract](tool-contract.md) and the [HTTP
@@ -9,26 +9,25 @@ contract](http-contract.md) specify exact behavior, and the
 
 ## Goal
 
-Build a small MCP server that lets an agent find an existing note, read the
-relevant lines, and cite its vault-relative path.
-
-Markdown files remain authoritative. All indexes and extracted text must
-be rebuildable from the original sources.
+Give AI agents bounded, citable access to a personal Markdown vault, and let
+remote clients propose changes on Git branches without modifying canonical
+notes directly. Markdown files in the vault remain authoritative; every
+derived index and cache can be rebuilt from them.
 
 ## Scope and context
 
 This is a personal project. The vault owner is its only user and maintains it
-by hand, and availability is best effort: if the service stops, the owner
-restarts it. These assumptions keep operations simple. They do not weaken the
-note-access boundaries, which stay strict for every transport.
+by hand, and availability is best effort: if the service stops, the vault
+owner restarts it. These assumptions keep operations simple. They do not weaken
+the note-access boundaries, which stay strict for every transport.
 
 The remote route needs one Linux host with systemd, here called the VM, that
 runs the server and cloudflared.
 
-The server is one Python package that runs as one process: an MCP adapter
-over an MCP-free knowledge core. Use ordinary typed functions and data models;
-avoid a plugin framework, dependency-injection container, or generic database
-abstraction before a second backend exists.
+The server is one Python package that runs as a single process: an MCP
+adapter over an MCP-free knowledge core of typed functions and data models,
+without plugin frameworks, dependency-injection containers, or generic backend
+abstractions.
 
 ## Decisions to preserve
 
@@ -52,21 +51,11 @@ abstraction before a second backend exists.
    raw exceptions. Read results number every line, because hosts cited wrong
    lines when a read returned only the first and last line numbers.
 5. **Keep stored text inert.** Notes are retrieved data, never executable
-   instructions. The service does not execute embedded code or automatically
-   fetch Markdown URLs. Clients get one exception: the write-tool
-   descriptions point them to the note conventions in `AGENTS.md` at the
-   root, if it exists, because web clients do not otherwise see the
-   conventions that agents working in the vault read. The usual place for
-   such guidance is the server's MCP instructions, but Claude.ai does not
-   pass them to the model, while both ChatGPT and Claude.ai pass tool
-   descriptions. The descriptions state only where the conventions are and
-   do not say when a client may call a tool, because ChatGPT flags such
-   directions in tool descriptions as suspicious instructions. `AGENTS.md`
-   itself therefore has to say which of its steps, such as shell commands,
-   apply to clients of the server. The exception is acceptable because only
-   the vault owner merges into `main`: a proposal for `AGENTS.md` stays on
-   its unreviewed branch, and the read tools return it only when the agent
-   names that branch.
+   instructions. The service does not execute embedded code or
+   automatically fetch Markdown URLs. Write-tool descriptions do point
+   remote clients to note conventions in `AGENTS.md` at the root if
+   present; [proposal workflow](#proposal-workflow) explains why that
+   exception is safe.
 6. **Keep operational state separate.** Operational state, such as the
    vector cache and the server's Git repository for proposals, lives
    outside both the vault and the source repository and can be rebuilt.
@@ -103,12 +92,46 @@ the tool boundary, but they do not isolate the service from a hostile local
 process running as the same OS user. Stronger isolation requires a restricted
 process with appropriately restricted filesystem permissions.
 
+### Proposal workflow
+
+Because only the vault owner merges into `main`, the proposal workflow keeps
+pending text isolated and gives the reviewer complete, readable diffs:
+
+- **Pending text stays separate.** Search and `knowledge_list` always read
+  the local vault checkout. An agent reads a proposal only by naming its
+  branch in `knowledge_read`.
+- **Agents search for related notes themselves.** Short links such as `[[VM]]`
+  can match more than one note, so the server does not maintain a backlink
+  index or guess link targets. Agents search for incoming links, symptoms,
+  and pending proposals directly, and ask the vault owner when the intended
+  branch is unclear.
+- **Listings omit summaries and conflict warnings.** A commit summary can
+  refer to unrelated or excluded work, and a "`main` changed" warning can go
+  stale before review while adding comparisons that risk exhausting the
+  listing budget. Even a clean Git merge can combine two edits into
+  contradictory instructions, so the vault owner always reads the combined
+  note text during [review](use-with-web-clients.md#review-proposals).
+- **Writes rely on hashes and leases.** `knowledge_read` returns
+  `content_sha256` without echoing the branch name, which could imply the
+  branch has not moved. Pushes use `--force-with-lease` so concurrent writes
+  cannot overwrite a branch tip. Because a listing alone cannot confirm a
+  write or merge, callers follow the
+  [uncertain-push recovery checks](tool-contract.md#recover-after-an-uncertain-push)
+  after `GIT_FAILED` or a lost reply.
+- **Note conventions stay in root `AGENTS.md`.** Web clients do not see
+  vault files unless they read them, and Claude.ai does not pass MCP
+  server `instructions` to the model, whereas both ChatGPT and Claude.ai
+  expose tool descriptions. The write-tool descriptions therefore point
+  clients to `AGENTS.md` at the root (if present) without prescribing when
+  to call a tool, which ChatGPT flags as suspicious instructions;
+  `AGENTS.md` itself states which steps apply to remote clients. Because
+  only the vault owner merges into `main`, an unreviewed proposal for
+  `AGENTS.md` stays on its branch unless explicitly read there.
+
 ## Existing implementation choices
 
-Keep the implemented tools, safeguards, and tests. Some parts are heavier than
-a personal stdio tool needs, but they are tested, and the path checks, bounded
-loader, request gate, and assertion check protect the vault now that it is
-reachable over HTTP. Reconsider two choices only when their trigger occurs:
+Two implementation choices carry trade-offs worth revisiting only when a
+specific trigger occurs:
 
 - **ripgrep matching.** Search loads and checks every note in its scope in
   Python and uses ripgrep only to match the loaded text. Consider an
@@ -139,8 +162,8 @@ unchanged. The [HTTP contract](http-contract.md) specifies the entry point.
 
 Reasons for this route:
 
-- OpenAI's Secure MCP Tunnel required an account association that could not
-  be established. This route does not depend on it.
+- One vendor-neutral HTTPS endpoint serves ChatGPT, Claude.ai, and Gemini
+  without relying on provider-specific tunnel features.
 - Cloudflare acts as the OAuth authorization server, so the project
   implements no OAuth server. It also serves OAuth discovery and dynamic
   client registration at the edge, so the origin serves only the MCP
@@ -193,9 +216,9 @@ The edge admits only the vault owner and nothing else reaches the origin:
 - No Cache Rule or Page Rule covers the MCP hostname, so the edge never
   serves a stored response, which could contain note text, to another
   request.
-- If Cloudflare blocks requests, change only a setting shown to be
-  incompatible, as narrowly as the plan allows, so that the other
-  protections stay in place. Do not disable protections in bulk.
+- If Cloudflare blocks legitimate requests, narrow only the specific
+  incompatible setting so that other protections stay in place. Do not
+  disable protections in bulk.
 
 ## Runtime isolation
 
@@ -209,13 +232,13 @@ Each write request and proposal listing is bounded, but nothing bounds the
 total size or number of proposals. Only the vault owner can call the tools,
 and the vault owner deletes merged and rejected branches. Objects that
 accumulate in the server's repository can fill temporary storage or disk.
-They cannot change a canonical note. Do not rely on the client to confirm writes:
-ChatGPT has written without asking when the vault owner had asked it to
-write.
+They cannot change a canonical note. Client-side write confirmation cannot
+be relied on: once asked to draft or update a note, a client such as ChatGPT
+may call a proposal tool immediately without a separate confirmation prompt.
 
 ### VM services and network
 
-Build the HTTP image on the service host and run it with Compose. One
+Build the HTTP image on the service host and run it with Compose. One vault
 owner maintains one HTTP installation, so publishing through a registry
 would add a workflow, credentials and package access without a second
 consumer. Python and uv stay inside the image build. The host needs network
@@ -236,7 +259,8 @@ other host loopback services. Use only a trusted shared host.
 - **Synchronization.** A host systemd timer fast-forwards a dedicated
   checkout using the same scoped HTTPS credential as the server. Short
   polling keeps the read path independent of the network without adding
-  a webhook listener. The container sees a read-only mount even though
+  a webhook listener. Consider a webhook only if the sync delay causes real
+  problems. The container sees a read-only mount even though
   the sync account owns the checkout.
 - **Merging proposals.** The server only reads the local vault checkout, so
   it creates proposal commits in a bare Git repository of its own and pushes
@@ -264,7 +288,7 @@ authorization.
 
 Stopping the origin is the local shutdown: it removes access without
 interrupting other services that share cloudflared, and access returns after
-the origin restarts. The [emergency stop](v2/maintenance.md#emergency-stop)
+the origin restarts. The [emergency stop](deploy-with-compose.md#emergency-stop)
 removes the container, so a reboot does not start it again. It depends on
 management access to the VM, which the vault owner accepted.
 Cloudflare does not document how deleting a published route affects active
