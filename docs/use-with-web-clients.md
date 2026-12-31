@@ -133,15 +133,11 @@ instructions and write test below.
    tools. Adapt this example to your notes.
 
    ```text
-   Use my personal Markdown notes when I ask about them or about something I may have written down.
+   Access to my personal knowledge vault, a collection of Markdown notes. Use it when I refer to my vault or notes, or ask about something I may have written down.
 
-   Use knowledge_search_passages for questions. Try specific keywords and translations together. Check the numbered evidence. Use knowledge_search_literal for exact text. Pass content_sha256 as expected_sha256 to knowledge_read to verify the version.
+   Use passage search for questions and literal search for exact text. Search unrelated questions separately.
 
-   Use knowledge_propose_note when I ask you to save a new note. Propose an edit only when I ask for one and agree to the change. Before either action, check for AGENTS.md at the vault root and follow its note conventions if present. I review and merge proposals before they change my notes.
-
-   Search and knowledge_list show the checkout. Use knowledge_list_proposals to find pending changes. Pass the branch as proposal to knowledge_read and reuse it for revisions. For knowledge_propose_edit, pass the selected version's content_sha256 as base_sha256.
-
-   After GIT_FAILED or a lost reply, list proposals and read the note on the revised branch or each branch matching the topic and path. Rule out a duplicate before retrying.
+   Save a new note when I ask you to keep something. Propose an edit only when I ask for one and agree to the change. Before either action, read AGENTS.md at the vault root and follow its note conventions. I review and merge all proposals.
    ```
 
 2. Sign in as the vault owner when Cloudflare asks.
