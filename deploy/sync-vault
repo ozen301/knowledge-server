@@ -8,15 +8,22 @@ check_checkout() {
     test "$(git rev-parse --show-toplevel)" = "$PWD"
     test "$(git symbolic-ref HEAD)" = refs/heads/main
     test "$(git rev-parse --symbolic-full-name '@{upstream}')" = refs/remotes/origin/main
-    # A pull can overwrite ignored files, so they also count as local work.
+    # An update can overwrite ignored files, so they also count as local work.
     changes=$(git status --porcelain --untracked-files=normal --ignored)
     test -z "$changes"
 }
 
 check_checkout
-git -c gc.autoDetach=false pull --ff-only --no-autostash
-check_checkout
+git -c gc.autoDetach=false fetch origin
 head=$(git rev-parse --verify HEAD)
 upstream=$(git rev-parse --verify refs/remotes/origin/main)
-test "$head" = "$upstream"
+# After a force-push, HEAD is no longer an ancestor of the upstream tip.
+# --fork-point returns HEAD only if the reflog shows that it was once that
+# tip, so a commit made in this checkout stops the sync instead of being lost.
+git merge-base --is-ancestor "$head" "$upstream" ||
+    test "$(git merge-base --fork-point refs/remotes/origin/main "$head")" = "$head"
+# Unlike --hard, --keep refuses to overwrite edits made since the check.
+git reset --keep "$upstream"
+check_checkout
+test "$(git rev-parse --verify HEAD)" = "$upstream"
 touch "${STATE_DIRECTORY:?}/last-success"

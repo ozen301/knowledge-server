@@ -256,11 +256,13 @@ moving the route between hosts requires edits in the Cloudflare dashboard.
 Host networking keeps the listener on loopback and preserves access to
 other host loopback services. Use only a trusted shared host.
 
-- **Synchronization.** A host systemd timer fast-forwards a dedicated
+- **Synchronization.** A host systemd timer updates a dedicated
   checkout using the same scoped HTTPS credential as the server. Short
   polling keeps the read path independent of the network without adding
   a webhook listener. Consider a webhook only if the sync delay causes real
-  problems. The container sees a read-only mount even though
+  problems. The sync job follows force-pushes because the vault owner
+  sometimes amends a pushed commit. An accidental force-push therefore also
+  reaches the checkout. The container sees a read-only mount even though
   the sync account owns the checkout.
 - **Merging proposals.** The server only reads the local vault checkout, so
   it creates proposal commits in a bare Git repository of its own and pushes

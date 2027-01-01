@@ -196,11 +196,13 @@ sudo -u knowledge-server git -C /srv/knowledge-vault rev-list --left-right --cou
 
 The first count is local-only commits and the second is upstream-only
 commits. Preserve any local work, including untracked files. Files that Git
-ignores, marked `!!`, also stop the sync job, because a pull can overwrite
-them. Move them out of the checkout. If the first count is nonzero, reconcile the histories in a separate working
-clone before resuming sync. For a clean checkout
-with only upstream changes, run
-`sudo systemctl start knowledge-vault-sync.service`. Repeat the comparison.
+ignores, marked `!!`, also stop the sync job, because an update can overwrite
+them. Move them out of the checkout. After a force-push, the first count also
+includes the replaced commits, which the sync job handles itself. Once the
+working tree is clean, run
+`sudo systemctl start knowledge-vault-sync.service` and repeat the comparison.
+If the first count is still nonzero, reconcile the histories in a separate
+working clone before resuming sync.
 Expect two zeros and a clean working tree before running
 `sudo systemctl start knowledge-vault-sync.timer` and resuming proposals.
 

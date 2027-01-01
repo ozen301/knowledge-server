@@ -41,6 +41,46 @@ def test_fast_forward_and_repeat(proposal_vault: ProposalVault, tmp_path: Path) 
         (state / "last-success").unlink()
 
 
+@pytest.mark.parametrize("fetched", [False, True])
+def test_force_push_replaces_checked_out_commit(
+    proposal_vault: ProposalVault, tmp_path: Path, fetched: bool
+) -> None:
+    """Follow an amended tip, even if an earlier run stopped after its fetch."""
+    _, state, remote, git = proposal_vault
+    state.mkdir()
+    # A fresh clone has no reflog for origin/main until its first update.
+    checkout = tmp_path / "server"
+    git(tmp_path, "clone", str(remote), str(checkout))
+    owner = tmp_path / "owner"
+    git(tmp_path, "clone", str(remote), str(owner))
+    (owner / "note.md").write_text("amended note\n")
+    git(owner, "commit", "-a", "--amend", "-m", "Amended")
+    git(owner, "push", "--force-with-lease", "origin", "main")
+    if fetched:
+        git(checkout, "fetch")
+    assert run_sync(checkout, state) == 0
+    assert (state / "last-success").is_file()
+    assert git(checkout, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
+    assert (checkout / "note.md").read_text() == "amended note\n"
+
+
+def test_force_push_preserves_local_commit(
+    proposal_vault: ProposalVault, tmp_path: Path
+) -> None:
+    """A rewritten upstream does not discard a commit made in the checkout."""
+    checkout, state, remote, git = proposal_vault
+    state.mkdir()
+    owner = tmp_path / "owner"
+    git(tmp_path, "clone", str(remote), str(owner))
+    git(owner, "commit", "--amend", "-m", "Amended")
+    git(owner, "push", "--force-with-lease", "origin", "main")
+    git(checkout, "commit", "--allow-empty", "-m", "local only")
+    head = git(checkout, "rev-parse", "HEAD")
+    assert run_sync(checkout, state) != 0
+    assert not (state / "last-success").exists()
+    assert git(checkout, "rev-parse", "HEAD") == head
+
+
 @pytest.mark.parametrize(
     "problem", ["dirty", "untracked", "ahead", "branch", "upstream", "offline"]
 )

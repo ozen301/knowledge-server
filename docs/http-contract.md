@@ -98,10 +98,13 @@ its local checks.
 
 The host runs one sync job 15 seconds after boot and 30 seconds after
 each completion, with one-second timer accuracy and a two-minute start
-timeout. Require a clean checkout on `main` tracking `origin/main`. Allow
-only fast-forward updates. Reject local-only commits, untracked files, wrong
+timeout. Require a clean checkout on `main` tracking `origin/main`. Move the
+checkout to the fetched upstream tip when that tip descends from the current
+commit, or when a force-push replaced the current commit. The checkout's
+reflog for `origin/main` must show that the replaced commit was once the
+upstream tip. Reject local-only commits, untracked files, wrong
 branches, failed Git commands and a final mismatch with the fetched upstream
-tip. Untracked files include those that Git ignores, because a pull can
+tip. Untracked files include those that Git ignores, because an update can
 overwrite them. Never reset local work. Only a verified success updates
 `last-success` in the sync unit's state directory. Failures return nonzero
 and leave the previous timestamp intact. Keep Git output, paths, remote
