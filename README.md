@@ -9,10 +9,10 @@ line number.
 
 Web clients such as ChatGPT, Claude.ai, and Gemini connect over HTTPS, and
 local coding agents such as Claude Code and Codex connect over stdio. Both
-routes read from the same local vault checkout. Over HTTPS, web clients can
-also propose new notes and edits on dedicated Git branches, which take effect
-only after the vault owner reviews and merges them (local agents can already
-edit files directly with their own tools).
+routes read from the same vault. Over HTTPS, web clients can also propose new
+notes and edits on dedicated Git branches, which take effect only after the
+vault owner reviews and merges them (local agents can already edit files
+directly with their own tools).
 
 ## Features
 
@@ -34,7 +34,7 @@ edit files directly with their own tools).
 | --- | --- | --- |
 | `knowledge_search_passages` | stdio, HTTP | Rank Markdown sections by keywords and meaning. |
 | `knowledge_search_literal` | stdio, HTTP | Match exact substrings (up to five phrases per call). |
-| `knowledge_read` | stdio, HTTP | Read numbered line ranges from a note or proposal branch. |
+| `knowledge_read` | stdio, HTTP | Read numbered line ranges from a note or, over HTTP only, from a proposal branch. |
 | `knowledge_list` | stdio, HTTP | List visible Markdown notes and subdirectories. |
 | `knowledge_propose_note` | HTTP | Propose a new note on a proposal branch. |
 | `knowledge_propose_edit` | HTTP | Propose exact text replacements against a verified content hash. |

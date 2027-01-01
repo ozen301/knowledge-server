@@ -138,7 +138,8 @@ for features and behavior changes, including bug fixes.
 
 Commit and push only when the user has authorized those actions for the
 relevant scope. Use Conventional Commits for commit messages:
-`type: description` or `type(scope): description`. Omit the body for
-straightforward changes. Add one when the reason or consequences need
-explanation beyond the subject. Do not add co-author trailers or other agent
-signatures to commit messages or pull request descriptions.
+`type: description` or `type(scope): description`. Omit the body for simple
+changes, such as a small fix with its tests and documentation. Add one for
+complicated changes, to explain the reason or consequences that the subject
+cannot convey. Do not add co-author trailers or other agent signatures to
+commit messages or pull request descriptions.
